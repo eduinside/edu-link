@@ -6,6 +6,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
+/** git 이 Windows에서 CRLF로 내려받아도 같게 보이도록 줄바꿈을 맞춘다 */
+export const lf = (s) => s.replace(/\r\n/g, "\n");
 const SOURCES = ["base.css", "brand-blue.css"];
 
 /** @theme { ... } 안의 --이름: 값; 을 순서대로 */
@@ -62,7 +64,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const target = resolve(DIR, "tokens.mjs");
   const next = renderTokens();
   if (process.argv.includes("--check")) {
-    const same = existsSync(target) && readFileSync(target, "utf8") === next;
+    const same = existsSync(target) && lf(readFileSync(target, "utf8")) === next;
     console.log(same ? "✓ tokens.mjs 가 CSS와 같음" : "✗ tokens.mjs 가 CSS와 다름 — node design/build-tokens.mjs 로 다시 만들 것");
     process.exit(same ? 0 : 1);
   }

@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderTokens } from "./build-tokens.mjs";
+import { lf, renderTokens } from "./build-tokens.mjs";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -25,7 +25,7 @@ const version = readFileSync(resolve(DIR, "VERSION"), "utf8").trim();
 const outDir = resolve(process.cwd(), target);
 
 // 정본 tokens.mjs 가 CSS와 어긋나 있으면 먼저 멈춘다
-if (readFileSync(resolve(DIR, "tokens.mjs"), "utf8") !== renderTokens()) {
+if (lf(readFileSync(resolve(DIR, "tokens.mjs"), "utf8")) !== renderTokens()) {
   console.error("✗ edu-link/design/tokens.mjs 가 CSS와 다름 — edu-link에서 node design/build-tokens.mjs 먼저");
   process.exit(1);
 }
@@ -42,12 +42,12 @@ const ownHeader = (src) => HEAD_RE.test(src);
 let bad = 0;
 if (!check) mkdirSync(outDir, { recursive: true });
 for (const file of files) {
-  const src = readFileSync(resolve(DIR, file), "utf8");
+  const src = lf(readFileSync(resolve(DIR, file), "utf8"));
   const dest = resolve(outDir, file);
   const rel = relative(process.cwd(), dest).replaceAll("\\", "/");
   if (check) {
     if (!existsSync(dest)) { console.error(`✗ ${rel} 없음`); bad++; continue; }
-    const cur = readFileSync(dest, "utf8");
+    const cur = lf(readFileSync(dest, "utf8"));
     if ((ownHeader(src) ? cur : strip(cur)) !== src) { console.error(`✗ ${rel} 가 정본과 다름 (npm run design:sync)`); bad++; continue; }
     const v = cur.match(/^(?:\/\*|\/\/) dgedu-design (\S+)/)?.[1];
     console.log(`✓ ${rel}${v === version ? "" : ` (버전 줄 ${v} → ${version}, 내용은 같음)`}`);

@@ -5,13 +5,13 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { renderTokens } from "./build-tokens.mjs";
+import { lf, renderTokens } from "./build-tokens.mjs";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 let fail = 0;
 const ok = (cond, msg) => { console.log(`${cond ? "✓" : "✗"} ${msg}`); if (!cond) fail++; };
 
-ok(readFileSync(resolve(DIR, "tokens.mjs"), "utf8") === renderTokens(), "tokens.mjs 가 CSS와 같음");
+ok(lf(readFileSync(resolve(DIR, "tokens.mjs"), "utf8")) === renderTokens(), "tokens.mjs 가 CSS와 같음");
 
 // edu-link 의 tailwindcss(4.x)로 컴파일
 const require = createRequire(resolve(DIR, "../package.json"));
