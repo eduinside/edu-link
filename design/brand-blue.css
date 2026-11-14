@@ -1,0 +1,23 @@
+/* dgedu 디자인 브랜드층 — Codeit 파랑. dgedu.link·kit·dic 이 쓴다. 값의 출처: 에듀포털 apps/web/src/index.css @theme.
+   브랜드 색이 다른 사이트(ON싹 새싹 그린, 에듀맵스 초록 등)는 이 파일 대신 같은 이름(brand-50~900, primary,
+   gradient-wordmark, shadow-primary-soft)으로 자기 색 파일을 둔다. 공통층(base.css)은 이 이름만 부른다.
+   정본은 edu-link/design/ — 사이트 쪽 복사본은 손으로 고치지 않는다. */
+
+@theme {
+  --color-brand-50: #eef6ff;  /* 활성 배경·wash */
+  --color-brand-100: #e7f1ff; /* wash·포커스 링 */
+  --color-brand-200: #c7e0ff;
+  --color-brand-300: #9ccaff; /* 호버 테두리 */
+  --color-brand-400: #5fa8ff; /* 포커스 테두리 */
+  --color-brand-500: #3692ff; /* 대표 파랑·진행바·초점 테두리 */
+  --color-brand-600: #1f7af0; /* 주요 단추·링크 (흰 글자 약 4.1:1 - 단추처럼 굵은 글자에) */
+  --color-brand-700: #1763d0; /* hover·강조 글자 */
+  --color-brand-800: #184fa6;
+  --color-brand-900: #1a4382;
+  --color-primary: #1f7af0;
+
+  /* 로고 타일·워드마크에만(페이지 바탕에는 쓰지 않는다) */
+  --gradient-wordmark: linear-gradient(135deg, #3692ff 0%, #1f7af0 60%, #1763d0 100%);
+  /* 주요 단추 그림자 */
+  --shadow-primary-soft: 0 6px 18px rgb(31 122 240 / 0.2);
+}

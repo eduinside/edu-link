@@ -12,7 +12,9 @@
     "wrangler:dev": "npm run build && wrangler dev",
     "start": "vite",
     "test": "vitest",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "design:tokens": "node design/build-tokens.mjs",
+    "design:check": "node design/check.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.38.0",

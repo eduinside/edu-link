@@ -256,6 +256,12 @@ portal에서 가져오고 on·dic에서 보탠다.
   - 2026-11-14 운영 반영(main `d519df6`). 운영 확인: `/k/*` 꾸러미 파일·검색 색인 JSON `immutable` 1년, 꾸러미 경로 OG 제목, `/api/stats`·`catalog.json` 정상, 주소 모음 `/m?i=`이 든 꾸러미 파일 2개만 받고 콘솔 오류 없음.
   - 이미 있던 것: 꾸러미 첫 항목 제목이 꾸러미 제목과 같으면 탭 제목이 두 번 겹친다(`2-3. … · 2-3. … · 수업꾸러미`). 운영도 같아 이번에 고치지 않았다 - 4단계 디자인 때 같이.
 
+- 2026-11-14 3단계(공통 디자인 파일) - `edu-link/design/` 버전 `2026.11.1`. 화면 변화 없음(아직 어느 사이트에도 연결하지 않음).
+  - `base.css`(공통층: 중립·상태색 success/danger/warning/info 50~700·글꼴·바탕 규칙·`.dg-hl`/`.dg-scroll`), `brand-blue.css`(portal 값 brand-50~900·primary·워드마크 그라디언트·주요 단추 그림자), `tokens.mjs`(JS판, `build-tokens.mjs`가 생성), `RECIPES.md`, `README.md`.
+  - `sync.mjs <폴더> [--check] [--no-brand] [--tokens]` - 복사본 맨 위에 버전 줄, 검사는 그 줄을 빼고 비교. 시험 폴더에서 복사·검사·변조 감지 확인.
+  - `check.mjs`(`npm run design:check`) - tokens.mjs 일치 + edu-link의 Tailwind 4로 실제 컴파일해 유틸리티 22개·초점 테두리·keep-all·변수 출력 확인, 통과.
+  - 계획과 달라진 점: 상태색에 200·400 단계를 더했다(kit이 `warning-400`을 쓰는데 정의가 없었음). `violet`은 Tailwind 기본 팔레트를 그대로 쓴다. `ink-faint`는 portal 값(#9aa4b5)을 두고 '아이콘·placeholder 전용' 규칙으로 막는다 - dic이 글자에 58곳 쓰고 있어 5단계에서 `ink-soft`로 옮길 곳을 고른다.
+
 콘텐츠 나누기(2)는 화면 디자인과 겹치는 파일이 적어서 디자인보다 먼저 한다. 뷰어를 디자인할 때 이미 가벼워진 상태에서 확인할 수 있다.
 
 1단계는 화면을 거의 바꾸지 않으면서 체감 속도가 가장 크게 달라지는 부분이라 먼저 한다.

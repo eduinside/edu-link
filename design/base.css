@@ -1,0 +1,143 @@
+/* dgedu 디자인 공통층 — Codeit 계열 사이트(dgedu.link·kit·dic, 뒤에 ON싹·에듀팀·에듀맵스)가 같이 쓴다.
+   값의 출처: 에듀포털 apps/web/src/index.css @theme (portal docs/DESIGN-TOKENS.md). 고른 이유: edu-link docs/design-unify-plan.md.
+   이 파일이 정본이다. 각 사이트에는 sync.mjs가 복사하므로 사이트 쪽 복사본은 손으로 고치지 않는다.
+
+   쓰는 법(Tailwind 4):
+     @import "tailwindcss";
+     @import "./dgedu/base.css";        ← 이 파일(중립·상태색·글꼴·바탕 규칙)
+     @import "./dgedu/brand-blue.css";  ← 브랜드층(사이트 색이 다르면 같은 이름으로 자기 파일)
+     @import "./site.css";              ← 사이트만의 것
+   글꼴 파일은 여기서 받지 않는다. 사이트가 pretendard 패키지의 조각 CSS를 import한다(README.md).
+
+   규칙
+   ① 새 코드는 의미 이름을 쓴다: 바탕 bg-paper, 카드 bg-surface, 글자 text-ink / text-ink-soft, 테두리 border-line.
+      나중에 다크 모드는 이 변수만 바꿔서 한다(portal html.dark 방식). 지금 있는 slate-* 를 억지로 바꾸지 않는다.
+   ② ink-faint 는 흰 바탕 대비가 약 2.6:1 이라 아이콘·입력 안내 글(placeholder)에만. 읽어야 하는 글은 ink-soft 이상.
+   ③ 강조(누를 곳)는 브랜드 색, 상태(성공·주의·위험·안내)는 상태색. 둘을 섞지 않는다.
+   ④ 글자 크기 바닥: 본문·버튼 14px(text-sm), 보조·배지 12px(text-xs). 그보다 작게 쓰지 않는다(섹션 라벨만 11px). */
+
+@theme {
+  /* 글꼴 — Pretendard 가변 글꼴(사이트가 조각 CSS로 받음), 못 받으면 기기 글꼴 */
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic",
+    "맑은 고딕", system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /* 중립 — portal 값 그대로 */
+  --color-ink: #1f2937;       /* 본문 글자 */
+  --color-ink-soft: #56617a;  /* 보조 글자 (흰 바탕 약 6:1) */
+  --color-ink-faint: #9aa4b5; /* 아이콘·placeholder 전용 (규칙 ②) */
+  --color-paper: #f3f5f9;     /* 페이지 바탕 */
+  --color-surface: #ffffff;   /* 카드·머리띠·모달 면 */
+  --color-line: #e2e6ee;      /* 테두리·구분선 */
+
+  /* 상태색 — 성공 emerald · 위험 rose · 주의 amber · 안내 sky (Tailwind 3 팔레트 값, kit 단계 그대로 + 200·400) */
+  --color-success-50: #ecfdf5;
+  --color-success-100: #d1fae5;
+  --color-success-200: #a7f3d0;
+  --color-success-400: #34d399;
+  --color-success-500: #10b981;
+  --color-success-600: #059669;
+  --color-success-700: #047857;
+  --color-success: #059669;
+
+  --color-danger-50: #fff1f2;
+  --color-danger-100: #ffe4e6;
+  --color-danger-200: #fecdd3;
+  --color-danger-400: #fb7185;
+  --color-danger-500: #f43f5e;
+  --color-danger-600: #e11d48;
+  --color-danger-700: #be123c;
+  --color-danger: #e11d48;
+
+  --color-warning-50: #fffbeb;
+  --color-warning-100: #fef3c7;
+  --color-warning-200: #fde68a;
+  --color-warning-400: #fbbf24;
+  --color-warning-500: #f59e0b;
+  --color-warning-600: #d97706;
+  --color-warning-700: #b45309;
+  --color-warning: #d97706;
+
+  --color-info-50: #f0f9ff;
+  --color-info-100: #e0f2fe;
+  --color-info-200: #bae6fd;
+  --color-info-400: #38bdf8;
+  --color-info-500: #0ea5e9;
+  --color-info-600: #0284c7;
+  --color-info-700: #0369a1;
+  --color-info: #0284c7;
+}
+
+@layer base {
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-synthesis: none; /* 가짜 굵기·기울임 막기 */
+    /* 한국어는 기본값이면 낱말 중간에서도 줄을 바꾼다("용 / 기를") → 어절 단위로 */
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
+  /* 키보드 초점 — 마우스 클릭엔 안 뜨고 Tab 이동 때만. 자체 초점 모양이 없는 단추·링크도 위치가 보이게 */
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+
+  /* 폰 입력 글자 16px — iOS Safari가 입력할 때 화면을 확대하는 현상 방지 */
+  @media (max-width: 640px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+
+  /* 움직임 줄이기 설정 존중(학교 PC에 이 설정이 많다) */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* 검색어 강조 */
+  .dg-hl {
+    background: var(--color-warning-200);
+    color: var(--color-ink);
+    border-radius: 3px;
+    padding: 0 2px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  /* 가는 스크롤바 */
+  .dg-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(148 163 184 / 0.45) transparent;
+  }
+  .dg-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .dg-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .dg-scroll::-webkit-scrollbar-thumb {
+    background: rgb(148 163 184 / 0.35);
+    border-radius: 8px;
+  }
+  .dg-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgb(148 163 184 / 0.55);
+  }
+}
