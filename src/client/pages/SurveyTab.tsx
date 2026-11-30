@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 
 type QuestionType = 'short' | 'long' | 'single' | 'multi' | 'rating' | 'phone' | 'email' | 'address' | 'media';
-type SurveyTheme = 'indigo' | 'emerald' | 'rose' | 'amber' | 'sky';
+type SurveyTheme = 'indigo' | 'emerald' | 'rose' | 'amber' | 'sky' | 'slate';
 
 interface Question {
   id: string;
@@ -37,6 +37,7 @@ const THEMES: Record<SurveyTheme, { label: string; color: string; bg: string; te
   rose:    { label: '로즈',     color: '#e11d48', bg: 'from-rose-50 to-pink-100',       text: 'text-rose-700'    },
   amber:   { label: '앰버',     color: '#d97706', bg: 'from-amber-50 to-yellow-100',    text: 'text-amber-700'   },
   sky:     { label: '스카이',   color: '#0284c7', bg: 'from-sky-50 to-blue-100',        text: 'text-sky-700'     },
+  slate:   { label: '회색',     color: '#475569', bg: 'from-slate-50 to-slate-200',     text: 'text-slate-700'   },
 };
 
 interface SurveyItem {

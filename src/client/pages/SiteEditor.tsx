@@ -794,6 +794,7 @@ const PRESETS: Array<{ name: string; primary: string; accent: string }> = [
   { name: '로즈', primary: '#e11d48', accent: '#fb7185' },
   { name: '앰버', primary: '#d97706', accent: '#fbbf24' },
   { name: '스카이', primary: '#0284c7', accent: '#38bdf8' },
+  { name: '회색', primary: '#475569', accent: '#94a3b8' },
 ];
 // 한글 구글폰트 프리셋 — 선택 시 family+url을 함께 지정(그래야 실제로 폰트가 바뀜)
 type FontPreset = { label: string; family: string; url: string };

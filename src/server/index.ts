@@ -2398,6 +2398,7 @@ const SURVEY_THEMES: Record<string, { primary: string; dark: string; shadow: str
     rose:    { primary:'#e11d48', dark:'#be123c', shadow:'rgba(225,29,72,.25)',   bgFrom:'#fff1f2', bgTo:'#fce7f3', ring:'rgba(225,29,72,.1)',   addrBtn:'#e11d48' },
     amber:   { primary:'#d97706', dark:'#b45309', shadow:'rgba(217,119,6,.25)',   bgFrom:'#fffbeb', bgTo:'#fef3c7', ring:'rgba(217,119,6,.1)',   addrBtn:'#d97706' },
     sky:     { primary:'#0284c7', dark:'#0369a1', shadow:'rgba(2,132,199,.25)',   bgFrom:'#f0f9ff', bgTo:'#e0f2fe', ring:'rgba(2,132,199,.1)',   addrBtn:'#0284c7' },
+    slate:   { primary:'#475569', dark:'#334155', shadow:'rgba(71,85,105,.25)',   bgFrom:'#f8fafc', bgTo:'#e2e8f0', ring:'rgba(71,85,105,.1)',   addrBtn:'#475569' },
 };
 
 function getSurveyPageHtml(urlId: number, slug: string, configJson: string): string {
