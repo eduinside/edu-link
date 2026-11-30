@@ -985,7 +985,18 @@ export function registerPublishRoutes(api: ApiApp) {
             if (!rendered) return c.json({ success: false, error: '렌더에 실패했습니다.' }, 500);
             if (!rendered.snapshots.length) return c.json({ success: false, error: '게시할 페이지가 없습니다. 페이지를 먼저 추가하세요.' }, 400);
 
-            // KV 적재 제거 (D1 직접 서빙)
+            // D1: 스냅샷 전량 교체 + 게시 상태 갱신 (원자적 batch). 공개 서빙은 site_snapshots 를 직접 읽는다.
+            // (c219720 에서 KV 적재와 함께 지워져 게시가 저장되지 않던 문제 복구)
+            const stmts = [c.env.DB.prepare("DELETE FROM site_snapshots WHERE site_id = ?").bind(id)];
+            for (const snap of rendered.snapshots) {
+                stmts.push(c.env.DB.prepare(
+                    "INSERT INTO site_snapshots (site_id, path, html, rev) VALUES (?, ?, ?, ?)"
+                ).bind(id, snap.path, snap.html, rendered.rev));
+            }
+            stmts.push(c.env.DB.prepare(
+                "UPDATE sites SET published_rev = ?, published_at = datetime('now') WHERE id = ?"
+            ).bind(rendered.rev, id));
+            await c.env.DB.batch(stmts);
 
             const actualPageCount = rendered.snapshots.filter(s => s.path !== '').length;
             return c.json({ success: true, published: actualPageCount, rev: rendered.rev, slug: rendered.siteSlug });
