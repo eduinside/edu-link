@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button, Card, CardContent, Input, Tooltip, Chip } from '@heroui/react';
 import {
   LayoutTemplate, Plus, Copy, ExternalLink, Trash2, Edit3, Eye, EyeOff,
-  QrCode, BarChart3, FileStack, X, Download, Check, TrendingUp,
+  QrCode, BarChart3, FileStack, X, Download, Check, TrendingUp, CloudOff,
 } from 'lucide-react';
 
 interface SiteItem {
@@ -58,6 +58,8 @@ export default function PagesTab({ getHeaders, setSuccessMsg, setError }: Props)
   const [newSlug, setNewSlug] = useState('');
   const [creating, setCreating] = useState(false);
   const [confirmDel, setConfirmDel] = useState<SiteItem | null>(null);
+  const [confirmUnpub, setConfirmUnpub] = useState<SiteItem | null>(null);
+  const [unpublishing, setUnpublishing] = useState(false);
 
   // States for copy action, QR drawer, and Stats drawer
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -104,6 +106,21 @@ export default function PagesTab({ getHeaders, setSuccessMsg, setError }: Props)
       else setError(data.error || '삭제 실패');
     } catch (e: any) { setError('네트워크 오류: ' + e.message); }
     finally { setConfirmDel(null); }
+  };
+
+  const unpublishSite = async (s: SiteItem) => {
+    setUnpublishing(true);
+    try {
+      const res = await fetch(`/api/sites/${s.id}/unpublish`, { method: 'POST', headers: getHeaders() });
+      const data = await res.json();
+      if (data.success) {
+        setSuccessMsg('게시를 취소했습니다. 편집한 내용은 그대로 있습니다.');
+        fetchSites();
+        setStatsDrawerLink(prev => prev && prev.id === s.id ? { ...prev, published_rev: 0, published_at: null } : prev);
+      }
+      else setError(data.error || '게시 취소 실패');
+    } catch (e: any) { setError('네트워크 오류: ' + e.message); }
+    finally { setUnpublishing(false); setConfirmUnpub(null); }
   };
 
   const togglePublic = async (s: SiteItem) => {
@@ -247,7 +264,7 @@ export default function PagesTab({ getHeaders, setSuccessMsg, setError }: Props)
                         </td>
 
                         {/* 상태 */}
-                        <td className="p-3 align-middle">
+                        <td className="p-3 align-middle whitespace-nowrap">
                           <div className="flex flex-col gap-1">
                             <Chip
                               size="sm"
@@ -336,6 +353,21 @@ export default function PagesTab({ getHeaders, setSuccessMsg, setError }: Props)
                               </Button>
                             </Tooltip>
 
+                            {published && (
+                              <Tooltip content="게시 취소 (주소로 들어오면 '게시되지 않음' 안내)" delay={200}>
+                                <Button
+                                  size="sm"
+                                  variant="flat"
+                                  color="warning"
+                                  isIconOnly
+                                  onClick={() => setConfirmUnpub(s)}
+                                  className="rounded-lg w-7 h-7 min-w-0 p-0"
+                                >
+                                  <CloudOff className="w-3 h-3" />
+                                </Button>
+                              </Tooltip>
+                            )}
+
                             <Tooltip content="페이지 영구 삭제" delay={200}>
                               <Button
                                 size="sm"
@@ -370,7 +402,26 @@ export default function PagesTab({ getHeaders, setSuccessMsg, setError }: Props)
         isLoadingStats={isLoadingStats}
         statsData={statsData}
         togglePublic={togglePublic}
+        onUnpublish={(s) => setConfirmUnpub(s)}
       />
+
+      {/* 게시 취소 확인 모달 */}
+      {confirmUnpub && (
+        <div className="fixed inset-0 z-[60] bg-black/30 flex items-center justify-center p-4" onClick={() => !unpublishing && setConfirmUnpub(null)}>
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-5" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-bold text-slate-800 mb-2">‘{confirmUnpub.title}’ 게시 취소</h3>
+            <p className="text-sm text-slate-500 mb-4">
+              주소(/{publicSlug(confirmUnpub)})로 들어오면 '아직 게시되지 않았습니다' 안내가 나옵니다.
+              편집한 내용과 주소는 그대로 두므로, 편집기에서 다시 게시하면 바로 공개됩니다.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="light" onClick={() => setConfirmUnpub(null)} isDisabled={unpublishing}>닫기</Button>
+              <Button size="sm" color="warning" isLoading={unpublishing} onClick={() => unpublishSite(confirmUnpub)}
+                startContent={!unpublishing ? <CloudOff className="w-4 h-4" /> : undefined}>게시 취소</Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 삭제 확인 모달 */}
       {confirmDel && (
@@ -616,13 +667,15 @@ function StatsDrawer({
   onClose,
   isLoadingStats,
   statsData,
-  togglePublic
+  togglePublic,
+  onUnpublish
 }: {
   site: SiteItem | null;
   onClose: () => void;
   isLoadingStats: boolean;
   statsData: { daily_clicks: { date: string; clicks: number }[] } | null;
   togglePublic: (s: SiteItem) => Promise<void>;
+  onUnpublish: (s: SiteItem) => void;
 }) {
   const [togglingPublic, setTogglingPublic] = useState(false);
 
@@ -737,6 +790,17 @@ function StatsDrawer({
                   >
                     {!published ? '게시되지 않음 (공개 전환 불가)' : site.is_public ? '비공개로 전환' : '공개로 전환'}
                   </Button>
+                  {published && (
+                    <Button
+                      className="w-full"
+                      variant="flat"
+                      color="warning"
+                      startContent={<CloudOff className="w-4 h-4" />}
+                      onClick={() => onUnpublish(site)}
+                    >
+                      게시 취소
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>

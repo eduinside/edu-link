@@ -987,19 +987,39 @@ export function registerPublishRoutes(api: ApiApp) {
 
             // D1: 스냅샷 전량 교체 + 게시 상태 갱신 (원자적 batch). 공개 서빙은 site_snapshots 를 직접 읽는다.
             // (c219720 에서 KV 적재와 함께 지워져 게시가 저장되지 않던 문제 복구)
+            // published_rev 0 은 '미게시' 뜻이므로, 한 번도 편집하지 않은 새 사이트(rev 0)도 1 이상으로 게시한다.
+            const pubRev = Math.max(rendered.rev || 0, 1);
             const stmts = [c.env.DB.prepare("DELETE FROM site_snapshots WHERE site_id = ?").bind(id)];
             for (const snap of rendered.snapshots) {
                 stmts.push(c.env.DB.prepare(
                     "INSERT INTO site_snapshots (site_id, path, html, rev) VALUES (?, ?, ?, ?)"
-                ).bind(id, snap.path, snap.html, rendered.rev));
+                ).bind(id, snap.path, snap.html, pubRev));
             }
             stmts.push(c.env.DB.prepare(
-                "UPDATE sites SET published_rev = ?, published_at = datetime('now') WHERE id = ?"
-            ).bind(rendered.rev, id));
+                "UPDATE sites SET rev = MAX(rev, ?), published_rev = ?, published_at = datetime('now') WHERE id = ?"
+            ).bind(pubRev, pubRev, id));
             await c.env.DB.batch(stmts);
 
             const actualPageCount = rendered.snapshots.filter(s => s.path !== '').length;
-            return c.json({ success: true, published: actualPageCount, rev: rendered.rev, slug: rendered.siteSlug });
+            return c.json({ success: true, published: actualPageCount, rev: pubRev, slug: rendered.siteSlug });
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+
+    // POST /api/sites/:id/unpublish — 게시 취소: 공개 스냅샷 삭제 + 미게시 상태로. 초안(페이지·섹션)은 유지.
+    api.post('/sites/:id/unpublish', async (c) => {
+        const user = c.get('user');
+        if (user.level < SITE_MIN_LEVEL) return c.json({ success: false, error: '권한이 필요합니다.' }, 403);
+        const id = c.req.param('id');
+        try {
+            const owned = await c.env.DB.prepare("SELECT id FROM sites WHERE id = ? AND user_id = ?").bind(id, user.id).first();
+            if (!owned) return c.json({ success: false, error: '사이트를 찾을 수 없거나 권한이 없습니다.' }, 404);
+            await c.env.DB.batch([
+                c.env.DB.prepare("DELETE FROM site_snapshots WHERE site_id = ?").bind(id),
+                c.env.DB.prepare("UPDATE sites SET published_rev = 0, published_at = NULL WHERE id = ?").bind(id),
+            ]);
+            return c.json({ success: true });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
         }
