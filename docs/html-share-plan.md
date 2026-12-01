@@ -142,3 +142,4 @@ ALTER TABLE urls ADD COLUMN html_share_id INTEGER;   -- kind='html'일 때 역�
   - 로컬 확인: 한글 파일명 올리기(브라우저 FormData 는 정상), 미게시 → 껍데기 404 → 표에서 게시 → 200, 한글 주소로 바꾸기 후 새 주소·기본 주소 모두 200, iframe 안 localStorage 동작.
 - 2026-12-02 4단계 완료: `0015_html_share_reports.sql`, `POST /api/html-report`(비로그인, 분당 10회, 같은 IP·파일 하루 1번), 띠 '신고' 창, `/api/admin/html-shares`(목록·신고 내역·공개 중지/풀기·신고 비우기), 최고관리자 모드 'HTML 공유' 하위 탭. 로컬 확인: 신고 접수·중복 무시·잘못된 사유 400, 공개 중지 시 껍데기 410·내용 404, 풀면 200.
 - 2026-12-02 5단계: `docs/api.md`·`database.md`·`architecture.md`, 프로젝트·워크스페이스 CLAUDE.md 갱신.
+- 2026-12-02 배포: 원격 D1 에 0014·0015 적용, `npm run deploy`(버전 5e1e9ff7). dgedu.link 정상(/, /api/health, /dashboard/html 200). **`u.dgedu.link` 는 아직 DNS 없음 → 대시보드에서 Workers 사용자 지정 도메인으로 추가해야 내용이 보인다.** wrangler 배포 출력에 workers.dev 만 나오므로 dgedu.link 도 대시보드 사용자 지정 도메인으로 붙어 있다(→ wrangler.jsonc 에 routes 를 넣으면 이 연결이 바뀔 수 있으니 넣지 말 것).
