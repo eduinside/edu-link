@@ -313,6 +313,24 @@ UTF-8 BOM CSV 파일 다운로드. 첫 행은 `제출일시, 질문1, 질문2, .
 
 ---
 
+### HTML 공유 (고급사용자, level ≥ 3 필요)
+
+단일 `.html` 파일을 올려 `dgedu.link/{slug}`로 공유. 계획·보안 모델은 `docs/html-share-plan.md`.
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/api/html-shares` | 내 목록 (현재 판 크기·판 수·클릭 수 포함) |
+| GET | `/api/html-shares/:id` | 상세 + 판 기록(`versions`) |
+| POST | `/api/html-shares` | multipart `file`, `title?`, `custom_slug?`, `publish?`(`0`이면 미게시). Lv.3 2MB·하루 20번, Lv.4 5MB·무제한 (KV `html_quota:{userId}:{KST날짜}`) |
+| PUT | `/api/html-shares/:id/file` | 새 판 올리기 (주소 그대로, 최근 5판 보관) |
+| POST | `/api/html-shares/:id/restore/:version` | 이전 판을 현재 판으로 |
+| PATCH | `/api/html-shares/:id` | `title` / `is_public`(게시·게시 해제) / `custom_slug` |
+| DELETE | `/api/html-shares/:id` | 삭제 (R2 `html/{token}/` 전부 + urls 행 회수) |
+| GET | `/api/html-shares/:id/preview?v=` | 소유자 미리보기 주소 (1시간 HMAC 서명, 비공개·이전 판도 열림) |
+
+- 접속 통계는 `GET /api/links/:url_id/stats`, QR 은 `/qr/{slug}` 를 그대로 쓴다.
+- 신고(비로그인): `POST /api/html-report` `{ token, reason: phishing|harmful|privacy|etc, detail? }` — IP 분당 10회, 같은 IP·파일은 하루 1번으로 센다.
+
 ## 관리자 API (level = 4 필요)
 
 | 메서드 | 경로 | 설명 |
@@ -325,6 +343,9 @@ UTF-8 BOM CSV 파일 다운로드. 첫 행은 `제출일시, 질문1, 질문2, .
 | GET | `/api/admin/stats` | 플랫폼 전체 콘텐츠 현황 — 단축링크(웹) / API 생성 링크 / 설문 / 페이지 수 (전체 회원 합산) |
 | POST | `/api/admin/notices` | 공지사항 등록 |
 | DELETE | `/api/admin/notices/:id` | 공지사항 삭제 |
+| GET | `/api/admin/html-shares` | HTML 공유 전체 (신고 많은 순, 올린 사람 포함) |
+| GET | `/api/admin/html-shares/:id/reports` | 신고 내역 |
+| PATCH | `/api/admin/html-shares/:id` | `{ blocked, reason? }` 공개 중지·풀기 / `{ reset_reports: true }` 신고 비우기 |
 
 ---
 
@@ -389,6 +410,9 @@ Worker가 api.qrserver.com에서 PNG를 프록시하여 반환. `Cache-Control: 
 ---
 
 ## 리다이렉트 / 설문 진입 / 페이지 서빙
+
+- `GET /{slug}` 가 `kind='html'` 이면 띠(제목·전체 화면·신고) + sandbox iframe 껍데기를 응답. 미게시 404, 공개 중지 410 안내.
+- 내용은 **`u.{host}`(운영 `u.dgedu.link`)** 에서만: `GET /{token}/v{n}`. 공개는 현재 판만, 직접 열면 껍데기로 302, `?p=` 미리보기 서명이 있으면 이전·비공개 판도 응답. 이 host 의 다른 경로(API·SPA)는 모두 404.
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|

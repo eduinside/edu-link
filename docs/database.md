@@ -327,6 +327,28 @@ CREATE INDEX idx_site_sections_pg   ON site_sections(page_id, sort);
 CREATE INDEX idx_site_snapshots_site ON site_snapshots(site_id);
 ```
 
+### `html_shares` / `html_share_versions` / `html_share_reports` — HTML 공유
+
+```sql
+CREATE TABLE html_shares (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    url_id  INTEGER NOT NULL REFERENCES urls(id)  ON DELETE CASCADE,  -- urls.kind='html', urls.html_share_id 역참조
+    token   TEXT NOT NULL UNIQUE,            -- 내용 주소 u.dgedu.link/{token}/v{n}
+    title   TEXT NOT NULL,
+    current_version INTEGER NOT NULL DEFAULT 1,
+    is_public INTEGER NOT NULL DEFAULT 1,    -- 게시 / 게시 해제
+    blocked   INTEGER NOT NULL DEFAULT 0,    -- 관리자 공개 중지
+    blocked_reason TEXT, report_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT, updated_at TEXT
+);
+CREATE TABLE html_share_versions (share_id, version, r2_key, size, file_name, created_at, PRIMARY KEY (share_id, version));
+CREATE TABLE html_share_reports (id, share_id, reason, detail, ip_hash, created_at);
+```
+
+- 본문은 R2 `MEDIA` 의 `html/{token}/v{n}.html`. 판은 최근 5개만 남기고 오래된 것은 R2·행 모두 삭제.
+- 공개 서빙 정보는 KV `html:{token}` → `{id, v, ok, slug}` (24시간, 변경 때마다 삭제).
+
 ---
 
 ## 마이그레이션 이력
@@ -346,6 +368,8 @@ CREATE INDEX idx_site_snapshots_site ON site_snapshots(site_id);
 | `0011_publish_model.sql` | sites.published_rev·published_at 추가; site_snapshots(게시 스냅샷) 테이블 생성 |
 | `0012_create_resource_stats.sql` | resource_stats 테이블 생성 |
 | `0013_add_icon_to_site_pages.sql` | site_pages.icon 컬럼 추가 |
+| `0014_html_share.sql` | urls.html_share_id 추가; html_shares·html_share_versions 생성 (HTML 공유) |
+| `0015_html_share_reports.sql` | html_share_reports 생성 (HTML 공유 신고) |
 
 ### 새 마이그레이션 실행
 

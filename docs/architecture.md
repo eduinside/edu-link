@@ -160,6 +160,20 @@ edu-link/
 - 편집은 `rev`만 올리고 공개(스냅샷)는 불변 → `rev > published_rev`면 편집기에 "게시 필요" 표시.
 - 이미지는 `POST /api/sites/:id/media`로 업로드 → **Images 바인딩(`IMAGES`)이 WebP로 변환** → R2 저장 → `/media/*`(Worker 프록시)로 서빙. 섹션 삭제·교체, 페이지 삭제(하위 포함), 사이트 삭제 시 해당 R2 객체 정리(사이트 삭제는 프리픽스 전체를 커서로 순회).
 
+
+### 6. HTML 공유: 출처 분리 서빙
+
+```
+dgedu.link/{slug}  (kind='html')                 u.dgedu.link/{token}/v{n}
+  띠(제목·전체 화면·신고)                          ← 맨 앞 미들웨어가 host 'u.' 를 잡아 이것만 응답
+  <iframe sandbox="allow-scripts allow-same-origin   KV html:{token} → D1 (공개·차단 아님·현재 판)
+     allow-forms allow-popups ..." src=u...>  ───▶  R2 html/{token}/v{n}.html
+                                                   CSP frame-ancestors https://dgedu.link
+```
+
+- 사용자 HTML 은 메인 출처에서 절대 실행하지 않는다. `edulink_token` 은 host-only 쿠키라 `u.` 로 가지 않으며, **쿠키에 `Domain=.dgedu.link` 를 붙이면 이 격리가 깨진다.**
+- `allow-same-origin` 은 출처가 `u.dgedu.link` 라 안전하고, 덕분에 localStorage 를 쓰는 앱이 동작한다. 모든 공유가 한 출처를 같이 쓰므로 공유끼리 localStorage 가 보이는 점은 받아들인 위험.
+
 ---
 
 ## 슬러그 이중 구조
