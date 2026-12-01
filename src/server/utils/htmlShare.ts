@@ -25,7 +25,7 @@ export type HtmlCheck =
 export function validateHtmlUpload(bytes: Uint8Array, fileName: string, maxBytes: number): HtmlCheck {
     const name = String(fileName || '').toLowerCase();
     if (!name.endsWith('.html') && !name.endsWith('.htm')) {
-        return { ok: false, error: '.html 파일만 올릴 수 있습니다.' };
+        return { ok: false, error: '.html 파일을 올려 주세요.' };
     }
     if (bytes.byteLength === 0) {
         return { ok: false, error: '빈 파일입니다.' };
@@ -37,7 +37,7 @@ export function validateHtmlUpload(bytes: Uint8Array, fileName: string, maxBytes
     try {
         text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes);
     } catch {
-        return { ok: false, error: 'UTF-8 로 저장된 HTML 파일만 올릴 수 있습니다.' };
+        return { ok: false, error: 'UTF-8 로 저장한 HTML 파일을 올려 주세요.' };
     }
     if (text.includes('\u0000')) {
         return { ok: false, error: 'HTML 파일이 아닙니다.' };

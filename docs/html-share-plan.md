@@ -135,3 +135,8 @@ ALTER TABLE urls ADD COLUMN html_share_id INTEGER;   -- kind='html'일 때 역�
   - 로컬 확인(wrangler dev, 반편성.html 1.1MB): 껍데기 200, iframe 내용 200·CSP frame-ancestors, 직접 열기 302→껍데기, 이전 판·u 호스트의 /api·/ 404, 게시 해제 시 껍데기·내용 404(미리보기는 200), 되돌리기, QR 200, 부모→iframe 접근 SecurityError, iframe 출처 localStorage 동작.
   - 남은 인프라 작업: Cloudflare에 `u.dgedu.link` 연결(운영자 확인 후). 현재 wrangler.jsonc 에 routes 가 없으므로 `dgedu.link`는 대시보드 커스텀 도메인으로 붙어 있는 것으로 보이며, `u.dgedu.link`도 같은 방식(Workers → edu-link → 설정 → 도메인 추가)으로 붙인다.
   - 원격 D1 에 0014 마이그레이션 적용 필요(배포 전).
+- 2026-12-02 3단계 완료: `HtmlShareTab.tsx`(요약 카드·끌어 놓기 올리기·표·통계/관리 드로어), 사이드 메뉴 'HTML 공유'(Lv.3+). PagesTab 의 `SummaryCard`·`StatsBarChart`·`QrDrawer`·`fmtDate` 를 export 해 같이 쓴다.
+  - 표 동작: 주소 복사 · 열기(미게시면 미리보기) · QR · 통계·관리 · 새 파일로 바꾸기 · 게시/게시 해제 · 삭제.
+  - 드로어: 제목·원하는 주소 바꾸기(기존 `/api/links/check-slug` 로 중복 확인) · 30일 접속 · 판 기록(미리보기·되돌리기) · 게시/해제 · 삭제.
+  - 올리기에 '올리면 바로 게시' 선택 추가(API `publish=0` 이면 미게시로 저장).
+  - 로컬 확인: 한글 파일명 올리기(브라우저 FormData 는 정상), 미게시 → 껍데기 404 → 표에서 게시 → 200, 한글 주소로 바꾸기 후 새 주소·기본 주소 모두 200, iframe 안 localStorage 동작.

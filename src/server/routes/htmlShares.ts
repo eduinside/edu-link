@@ -196,9 +196,11 @@ export function registerHtmlShareRoutes(api: ApiApp) {
             urlId = Number(urlRes.meta.last_row_id);
 
             // 3) html_shares + 첫 판
+            // publish=0 이면 미게시로 올린다(미리보기 후 게시). 기본은 바로 게시.
+            const isPublic = form.get('publish') === '0' ? 0 : 1;
             const shareRes = await c.env.DB.prepare(
-                "INSERT INTO html_shares (user_id, url_id, token, title, current_version) VALUES (?, ?, ?, ?, 1)"
-            ).bind(user.id, urlId, token, title).run();
+                "INSERT INTO html_shares (user_id, url_id, token, title, current_version, is_public) VALUES (?, ?, ?, ?, 1, ?)"
+            ).bind(user.id, urlId, token, title, isPublic).run();
             shareId = Number(shareRes.meta.last_row_id);
 
             await c.env.DB.batch([

@@ -37,7 +37,7 @@ function publicSlug(s: SiteItem): string {
   return s.custom_slug || s.base_slug || s.slug;
 }
 
-function fmtDate(dateStr?: string | null): string {
+export function fmtDate(dateStr?: string | null): string {
   if (!dateStr) return '—';
   // DB는 UTC 저장, Z를 붙여 명시적으로 UTC 파싱 후 KST 표시
   const utc = dateStr.replace(' ', 'T') + (dateStr.includes('Z') || dateStr.includes('+') ? '' : 'Z');
@@ -441,7 +441,7 @@ export default function PagesTab({ getHeaders, setSuccessMsg, setError }: Props)
 }
 
 const TONE: Record<string, string> = { blue: 'bg-blue-50 text-blue-600', emerald: 'bg-emerald-50 text-emerald-600', purple: 'bg-purple-50 text-purple-600' };
-function SummaryCard({ icon, tone, value, label }: { icon: React.ReactNode; tone: string; value: string; label: string }) {
+export function SummaryCard({ icon, tone, value, label }: { icon: React.ReactNode; tone: string; value: string; label: string }) {
   return (
     <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
       <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
@@ -454,7 +454,7 @@ function SummaryCard({ icon, tone, value, label }: { icon: React.ReactNode; tone
 }
 
 // SVG 클릭 통계 차트 컴포넌트
-function StatsBarChart({ dailyClicks }: { dailyClicks: { date: string; clicks: number }[] }) {
+export function StatsBarChart({ dailyClicks }: { dailyClicks: { date: string; clicks: number }[] }) {
   const DAYS = 30;
   const today = new Date();
 
@@ -537,8 +537,9 @@ function StatsBarChart({ dailyClicks }: { dailyClicks: { date: string; clicks: n
   );
 }
 
-// QR 드로어 컴포넌트
-function QrDrawer({ site, onClose }: { site: SiteItem | null; onClose: () => void }) {
+// QR 드로어 컴포넌트 (HtmlShareTab 에서도 사용)
+export type QrTarget = Pick<SiteItem, 'slug' | 'base_slug' | 'custom_slug'>;
+export function QrDrawer({ site, onClose }: { site: QrTarget | null; onClose: () => void }) {
   const qrSlug = site ? (site.base_slug || site.slug) : '';
   const shortUrl = site ? `${window.location.protocol}//${window.location.host}/${qrSlug}` : '';
   const imgRef = useRef<HTMLImageElement>(null);

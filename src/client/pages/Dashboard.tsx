@@ -44,6 +44,8 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 import SurveyTab from './SurveyTab';
 import PagesTab from './PagesTab';
+import HtmlShareTab from './HtmlShareTab';
+import { FileCode2 } from 'lucide-react';
 import { FileText } from 'lucide-react';
 
 interface LinkItem {
@@ -131,10 +133,10 @@ export default function Dashboard() {
   const [links, setLinks] = useState<LinkItem[]>([]);
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const TAB_KEYS = ['links', 'surveys', 'pages', 'apikeys', 'profile', 'guide', 'notices', 'admin'] as const;
+  const TAB_KEYS = ['links', 'surveys', 'pages', 'html', 'apikeys', 'profile', 'guide', 'notices', 'admin'] as const;
   const { tab: urlTab } = useParams();
   const initialTab = (TAB_KEYS as readonly string[]).includes(urlTab || '') ? (urlTab as any) : 'links';
-  const [activeTab, setActiveTab] = useState<'links' | 'surveys' | 'pages' | 'apikeys' | 'profile' | 'guide' | 'notices' | 'admin'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'links' | 'surveys' | 'pages' | 'html' | 'apikeys' | 'profile' | 'guide' | 'notices' | 'admin'>(initialTab);
   // URL(/dashboard/:tab) ↔ activeTab 동기화
   useEffect(() => {
     if (urlTab && (TAB_KEYS as readonly string[]).includes(urlTab) && urlTab !== activeTab) setActiveTab(urlTab as any);
@@ -354,7 +356,7 @@ export default function Dashboard() {
         if (data.user.level < 2) {
           // 1단계 일반회원은 단축주소 생성이 불가하므로 개인정보관리 탭을 보여줍니다.
           setActiveTab('profile');
-        } else if (data.user.level < 3 && (activeTab === 'apikeys' || activeTab === 'surveys' || activeTab === 'pages')) {
+        } else if (data.user.level < 3 && (activeTab === 'apikeys' || activeTab === 'surveys' || activeTab === 'pages' || activeTab === 'html')) {
           setActiveTab('links');
         } else if (data.user.level < 4 && activeTab === 'admin') {
           setActiveTab('links');
@@ -998,6 +1000,7 @@ export default function Dashboard() {
             { key: 'links', label: '단축주소 관리', Icon: LayoutDashboard, show: !!user && user.level >= 2, danger: false, onClick: () => setActiveTab('links') },
             { key: 'surveys', label: '설문 관리', Icon: FileText, show: !!user && user.level >= 3, danger: false, onClick: () => setActiveTab('surveys') },
             { key: 'pages', label: '페이지 관리', Icon: LayoutTemplate, show: !!user && user.level >= 3, danger: false, onClick: () => setActiveTab('pages') },
+            { key: 'html', label: 'HTML 공유', Icon: FileCode2, show: !!user && user.level >= 3, danger: false, onClick: () => setActiveTab('html') },
             { key: 'apikeys', label: '개발자 도구', Icon: Terminal, show: !!user && user.level >= 3, danger: false, onClick: () => setActiveTab('apikeys') },
             { key: 'profile', label: '개인정보관리', Icon: User, show: true, danger: false, onClick: () => { setActiveTab('profile'); if (user) { setNewProfileName(user.name); setNewProfileAffiliation(user.affiliation || ''); } } },
             { key: 'guide', label: '활용방법', Icon: BookOpen, show: true, danger: false, onClick: () => setActiveTab('guide') },
@@ -1060,6 +1063,7 @@ export default function Dashboard() {
             {activeTab === 'links' && '단축주소 관리'}
             {activeTab === 'surveys' && '설문 관리'}
             {activeTab === 'pages' && '페이지 관리'}
+            {activeTab === 'html' && 'HTML 공유'}
             {activeTab === 'apikeys' && '개발자 도구 (API Keys)'}
             {activeTab === 'profile' && '개인정보관리'}
             {activeTab === 'guide' && '에듀링크 활용방법'}
@@ -2135,6 +2139,15 @@ export default function Dashboard() {
                 setError={setError}
               />
             )
+          )}
+
+          {/* HTML 공유 탭 */}
+          {activeTab === 'html' && user && user.level >= 3 && (
+            <HtmlShareTab
+              getHeaders={getHeaders}
+              setSuccessMsg={setSuccessMsg}
+              setError={setError}
+            />
           )}
 
           {/* API Keys 탭 */}
