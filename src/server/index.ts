@@ -8,7 +8,7 @@ import { authMiddleware, adminMiddleware } from './middleware/auth';
 import { rateLimitMiddleware } from './middleware/rateLimit';
 import { registerSiteRoutes, registerPageRoutes, registerSectionRoutes, registerMediaRoutes, registerPublishRoutes } from './routes/sites';
 import { serveSiteById, lookupSiteBySlug } from './routes/siteRender';
-import { registerHtmlShareRoutes } from './routes/htmlShares';
+import { registerHtmlShareRoutes, registerHtmlReportRoute, registerHtmlShareAdminRoutes } from './routes/htmlShares';
 import { isContentHost, handleContentHost, serveHtmlShell } from './routes/htmlRender';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -60,6 +60,10 @@ app.use('/api/v1/*', cors({
 
 // ----------------------------------------------------
 // [인증 불필요] 로그인 여부와 무관하게 동작하는 공개 엔드포인트
+
+// HTML 공유 신고 (비로그인, IP 기준 분당 10회)
+app.use('/api/html-report', rateLimitMiddleware({ limit: 10, windowSec: 60 }));
+registerHtmlReportRoute(app);
 
 // 1. 헬스 체크 API
 app.get('/api/health', (c) => {
@@ -1546,6 +1550,7 @@ adminApi.patch('/upgrade-requests/:id', async (c) => {
     }
 });
 
+registerHtmlShareAdminRoutes(adminApi);
 app.route("/api/admin", adminApi);
 
 

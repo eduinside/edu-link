@@ -45,6 +45,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import SurveyTab from './SurveyTab';
 import PagesTab from './PagesTab';
 import HtmlShareTab from './HtmlShareTab';
+import AdminHtmlShares from './AdminHtmlShares';
 import { FileCode2 } from 'lucide-react';
 import { FileText } from 'lucide-react';
 
@@ -249,7 +250,7 @@ export default function Dashboard() {
   const [isProcessingRequest, setIsProcessingRequest] = useState<number | null>(null);
 
   // 최고관리자 서브탭
-  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'notices' | 'settings'>('overview');
+  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'html' | 'notices' | 'settings'>('overview');
 
   // 공지사항 수정 상태
   const [editingNotice, setEditingNotice] = useState<Notice | null>(null);
@@ -2845,6 +2846,7 @@ export default function Dashboard() {
               <div className="flex items-center gap-1 bg-slate-100/70 p-1 rounded-xl w-fit">
                 {([
                   { key: 'overview', label: '통계 및 회원', icon: <BarChart3 className="w-3.5 h-3.5" /> },
+                  { key: 'html',     label: 'HTML 공유',   icon: <FileCode2  className="w-3.5 h-3.5" /> },
                   { key: 'notices',  label: '공지사항',     icon: <Megaphone  className="w-3.5 h-3.5" /> },
                   { key: 'settings', label: '시스템 설정',  icon: <Settings   className="w-3.5 h-3.5" /> },
                 ] as const).map((t) => (
@@ -3057,6 +3059,10 @@ export default function Dashboard() {
               )}
 
               {/* ───────── 2탭: 공지사항 ───────── */}
+              {adminSubTab === 'html' && (
+                <AdminHtmlShares getHeaders={getHeaders} setSuccessMsg={setSuccessMsg} setError={setError} />
+              )}
+
               {adminSubTab === 'notices' && (
                 <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
 

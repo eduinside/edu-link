@@ -2,7 +2,7 @@
 // HTML 공유 2단계: 내용 서빙(u.dgedu.link) + 띠·iframe 껍데기(dgedu.link/{slug})
 // 보안 모델은 docs/html-share-plan.md §1. 사용자 HTML 은 절대 메인 출처에서 응답하지 않는다.
 import type { Context } from 'hono';
-import { htmlCacheKey } from '../utils/htmlShare';
+import { htmlCacheKey, REPORT_REASONS } from '../utils/htmlShare';
 
 type AnyCtx = Context<{ Bindings: Env }, any, any>;
 
@@ -150,6 +150,8 @@ export async function serveHtmlShell(c: AnyCtx, urlId: number): Promise<Response
     const url = new URL(c.req.url);
     const src = `${contentOriginFor(url)}/${share.token}/v${share.current_version}`;
     const title = esc(share.title);
+    const reasonRadios = Object.entries(REPORT_REASONS)
+        .map(([k, label]) => `<label><input type="radio" name="reason" value="${k}"> ${esc(label)}</label>`).join('');
     const html = `<!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -172,6 +174,14 @@ body{display:flex;flex-direction:column;font-family:'Pretendard',-apple-system,B
 .btn:hover{border-color:var(--brand);color:var(--brand)}
 iframe{flex:1 1 auto;width:100%;border:0;display:block;background:#FFFFFF}
 @media (max-width:640px){.note,.home span{display:none}}
+dialog{border:1px solid var(--line);border-radius:12px;padding:20px;width:min(420px,calc(100vw - 32px));background:var(--bar);color:var(--ink)}
+dialog::backdrop{background:rgba(15,23,42,.45)}
+dialog h2{font-size:16px;margin:0 0 4px}dialog .sub{font-size:12px;color:var(--muted);margin:0 0 12px}
+dialog label{display:flex;gap:8px;align-items:center;font-size:13px;padding:4px 0;cursor:pointer}
+dialog textarea{width:100%;margin-top:8px;border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;font-size:13px;background:transparent;color:inherit;resize:vertical}
+dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+dialog .msg{font-size:12px;min-height:16px;margin:8px 0 0;color:var(--brand)}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
 </style></head>
 <body>
 <header class="bar">
@@ -181,12 +191,31 @@ iframe{flex:1 1 auto;width:100%;border:0;display:block;background:#FFFFFF}
   <span class="note">사용자가 올린 파일</span>
   <span class="sp"></span>
   <button class="btn" type="button" id="fs">전체 화면</button>
+  <button class="btn" type="button" id="rp">신고</button>
 </header>
+<dialog id="rd">
+  <form id="rf" method="dialog">
+    <h2>이 파일 신고하기</h2>
+    <p class="sub">관리자가 확인하고 문제가 있으면 공개를 중지합니다. 신고한 사람은 알려지지 않습니다.</p>
+    ${reasonRadios}
+    <textarea name="detail" maxlength="300" rows="3" placeholder="자세한 내용 (선택)"></textarea>
+    <p class="msg" id="rm" role="status"></p>
+    <div class="row"><button class="btn" type="button" id="rc">닫기</button><button class="btn pri" type="submit" id="rs">신고 보내기</button></div>
+  </form>
+</dialog>
 <iframe id="app" src="${esc(src)}" title="${title}"
   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
   allow="fullscreen; clipboard-write; autoplay"></iframe>
 <script>
 document.getElementById('fs').addEventListener('click',function(){var f=document.getElementById('app');(f.requestFullscreen||f.webkitRequestFullscreen||function(){}).call(f);});
+(function(){var d=document.getElementById('rd'),f=document.getElementById('rf'),m=document.getElementById('rm'),b=document.getElementById('rs');
+document.getElementById('rp').addEventListener('click',function(){m.textContent='';b.disabled=false;f.reset();d.showModal();});
+document.getElementById('rc').addEventListener('click',function(){d.close();});
+f.addEventListener('submit',function(e){e.preventDefault();var r=f.querySelector('input[name=reason]:checked');if(!r){m.textContent='신고 이유를 골라 주세요.';return;}
+b.disabled=true;m.textContent='보내는 중...';
+fetch('/api/html-report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:${JSON.stringify(share.token)},reason:r.value,detail:f.detail.value})})
+.then(function(x){return x.json();}).then(function(j){if(j.success){m.textContent='신고를 받았습니다. 고맙습니다.';setTimeout(function(){d.close();},1500);}else{m.textContent=j.error||'보내지 못했습니다.';b.disabled=false;}})
+.catch(function(){m.textContent='보내지 못했습니다. 잠시 뒤 다시 해 주세요.';b.disabled=false;});});})();
 </script>
 </body></html>`;
     return new Response(html, {

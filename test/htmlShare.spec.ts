@@ -71,3 +71,12 @@ describe('generateShareToken / htmlPolicyFor', () => {
         expect(htmlPolicyFor(4).dailyLimit).toBeNull();
     });
 });
+
+describe('cleanReport', () => {
+    it('reason whitelist and detail trim', async () => {
+        const { cleanReport } = await import('../src/server/utils/htmlShare');
+        expect(cleanReport('phishing', '  a   b ')).toEqual({ reason: 'phishing', detail: 'a b' });
+        expect(cleanReport('nope', '')).toBeNull();
+        expect(cleanReport('etc', 'x'.repeat(500))?.detail).toHaveLength(300);
+    });
+});

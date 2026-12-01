@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { isValidCustomSlug } from '../utils/slug';
 import {
     HTML_MIN_LEVEL, HTML_KEEP_VERSIONS, htmlPolicyFor, validateHtmlUpload,
-    extractHtmlTitle, cleanTitle, generateShareToken, htmlR2Key, htmlCacheKey,
+    extractHtmlTitle, cleanTitle, generateShareToken, htmlR2Key, htmlCacheKey, cleanReport,
 } from '../utils/htmlShare';
 import { signPreview, contentOriginFor } from './htmlRender';
 import { normalizeSlug, loadReservedSet, slugTaken, issueBaseSlug, deleteMediaByPrefix, todayKstDateKey } from './sites';
@@ -352,6 +352,7 @@ export function registerHtmlShareRoutes(api: ApiApp) {
 
             await deleteMediaByPrefix(c, `html/${share.token}/`);
             await c.env.DB.batch([
+                c.env.DB.prepare("DELETE FROM html_share_reports WHERE share_id = ?").bind(share.id),
                 c.env.DB.prepare("DELETE FROM html_share_versions WHERE share_id = ?").bind(share.id),
                 c.env.DB.prepare("DELETE FROM click_logs WHERE url_id = ?").bind(share.url_id),
                 c.env.DB.prepare("DELETE FROM html_shares WHERE id = ?").bind(share.id),
@@ -361,6 +362,114 @@ export function registerHtmlShareRoutes(api: ApiApp) {
             for (const s of [share.slug, share.base_slug, share.custom_slug]) {
                 if (s) { try { await c.env.URL_CACHE.delete(s); } catch { /* noop */ } }
             }
+            return c.json({ success: true });
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+}
+
+// ─────────────────────────────────────────────────────────────
+// 4단계: 신고(비로그인) + 관리자 공개 중지
+// ─────────────────────────────────────────────────────────────
+
+type PublicApp = Hono<{ Bindings: Env }>;
+
+async function sha256Hex(s: string): Promise<string> {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// POST /api/html-report — 띠의 '신고' 창에서 부른다. app 에 직접 등록(로그인 미들웨어보다 먼저).
+export function registerHtmlReportRoute(app: PublicApp) {
+    app.post('/api/html-report', async (c) => {
+        try {
+            const body = await c.req.json().catch(() => ({}));
+            const token = String((body as any)?.token ?? '');
+            const cleaned = cleanReport((body as any)?.reason, (body as any)?.detail);
+            if (!/^[A-Za-z0-9]{8,32}$/.test(token) || !cleaned) {
+                return c.json({ success: false, error: '신고 내용을 다시 확인해 주세요.' }, 400);
+            }
+            const share = await c.env.DB.prepare("SELECT id FROM html_shares WHERE token = ?").bind(token).first<{ id: number }>();
+            if (!share) return c.json({ success: false, error: '없는 파일입니다.' }, 404);
+
+            const ipHash = await sha256Hex(c.req.header('cf-connecting-ip') || 'unknown');
+            // 같은 사람(IP)이 같은 파일을 하루에 여러 번 신고해도 한 번으로 센다
+            const dedupKey = `html_report:${share.id}:${ipHash.slice(0, 16)}`;
+            try {
+                if (await c.env.URL_CACHE.get(dedupKey)) return c.json({ success: true, duplicate: true });
+            } catch { /* KV 실패 시 그냥 기록 */ }
+
+            await c.env.DB.batch([
+                c.env.DB.prepare("INSERT INTO html_share_reports (share_id, reason, detail, ip_hash) VALUES (?, ?, ?, ?)")
+                    .bind(share.id, cleaned.reason, cleaned.detail || null, ipHash),
+                c.env.DB.prepare("UPDATE html_shares SET report_count = report_count + 1 WHERE id = ?").bind(share.id),
+            ]);
+            try { await c.env.URL_CACHE.put(dedupKey, '1', { expirationTtl: 60 * 60 * 24 }); } catch { /* noop */ }
+            return c.json({ success: true });
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+}
+
+// /api/admin/html-shares — adminApi(최고관리자 확인됨)에 등록
+export function registerHtmlShareAdminRoutes(adminApi: ApiApp) {
+    // 전체 목록 (신고 많은 순 → 최근 수정 순)
+    adminApi.get('/html-shares', async (c) => {
+        try {
+            const { results } = await c.env.DB.prepare(
+                `SELECT h.id, h.title, h.token, h.current_version, h.is_public, h.blocked, h.blocked_reason,
+                        h.report_count, h.created_at, h.updated_at,
+                        u.id AS url_id, u.slug, u.base_slug, u.custom_slug, u.click_count,
+                        us.name AS owner_name, us.email AS owner_email,
+                        v.size
+                 FROM html_shares h
+                 JOIN urls u ON u.id = h.url_id
+                 LEFT JOIN users us ON us.id = h.user_id
+                 LEFT JOIN html_share_versions v ON v.share_id = h.id AND v.version = h.current_version
+                 ORDER BY h.report_count DESC, h.updated_at DESC
+                 LIMIT 500`
+            ).all();
+            return c.json({ success: true, shares: results });
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+
+    // 신고 내역
+    adminApi.get('/html-shares/:id/reports', async (c) => {
+        try {
+            const { results } = await c.env.DB.prepare(
+                "SELECT id, reason, detail, created_at FROM html_share_reports WHERE share_id = ? ORDER BY created_at DESC LIMIT 100"
+            ).bind(c.req.param('id')).all();
+            return c.json({ success: true, reports: results });
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+
+    // 공개 중지 / 해제 (+ 신고 수 초기화)
+    adminApi.patch('/html-shares/:id', async (c) => {
+        try {
+            const body = await c.req.json();
+            const share = await c.env.DB.prepare("SELECT id, token FROM html_shares WHERE id = ?")
+                .bind(c.req.param('id')).first<{ id: number; token: string }>();
+            if (!share) return c.json({ success: false, error: '없는 파일입니다.' }, 404);
+            const sets: string[] = [];
+            const binds: any[] = [];
+            if (body?.blocked !== undefined) {
+                const blocked = body.blocked ? 1 : 0;
+                sets.push('blocked = ?', 'blocked_reason = ?');
+                binds.push(blocked, blocked ? (String(body.reason ?? '').trim().slice(0, 200) || null) : null);
+            }
+            if (body?.reset_reports) sets.push('report_count = 0');
+            if (!sets.length) return c.json({ success: false, error: '바꿀 내용이 없습니다.' }, 400);
+            await c.env.DB.prepare(`UPDATE html_shares SET ${sets.join(', ')} WHERE id = ?`).bind(...binds, share.id).run();
+            if (body?.reset_reports) {
+                await c.env.DB.prepare("DELETE FROM html_share_reports WHERE share_id = ?").bind(share.id).run();
+            }
+            await dropServeCache(c, share.token);
             return c.json({ success: true });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);

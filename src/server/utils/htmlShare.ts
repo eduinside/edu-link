@@ -87,3 +87,16 @@ export function htmlR2Key(token: string, version: number): string {
 export function htmlCacheKey(token: string): string {
     return `html:${token}`;
 }
+
+// 신고 사유 (띠의 신고 창과 관리자 화면이 같이 쓴다)
+export const REPORT_REASONS: Record<string, string> = {
+    phishing: '로그인·개인정보를 속여서 받으려 함',
+    harmful: '학생에게 해로운 내용',
+    privacy: '다른 사람의 개인정보가 드러남',
+    etc: '그 밖의 문제',
+};
+export function cleanReport(reason: unknown, detail: unknown): { reason: string; detail: string } | null {
+    const r = String(reason ?? '');
+    if (!(r in REPORT_REASONS)) return null;
+    return { reason: r, detail: String(detail ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) };
+}
