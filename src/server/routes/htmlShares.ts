@@ -9,6 +9,7 @@ import {
     extractHtmlTitle, cleanTitle, generateShareToken, htmlR2Key, htmlCacheKey, cleanReport,
 } from '../utils/htmlShare';
 import { signPreview, contentOriginFor } from './htmlRender';
+import { readApiKey, verifyApiKey } from '../utils/apiKey';
 import { normalizeSlug, loadReservedSet, slugTaken, issueBaseSlug, deleteMediaByPrefix, todayKstDateKey } from './sites';
 
 type UserVariables = { user: { id: number; email: string; name: string; level: number } };
@@ -87,6 +88,116 @@ async function pruneVersions(c: any, shareId: number, currentVersion: number) {
     ));
 }
 
+// ── 올리기 공용 (대시보드 /api/html-shares 와 키 인증 /api/v1/html 이 같이 쓴다) ──
+type Uploader = UserVariables['user'];
+
+// 새로 만들기. form: file, title?, custom_slug|slug?, publish?
+export async function createShareFromForm(c: any, user: Uploader, form: FormData): Promise<Response> {
+    if (user.level < HTML_MIN_LEVEL) return c.json({ success: false, error: LEVEL_ERROR }, 403);
+    if (!c.env.MEDIA) return c.json({ success: false, error: '파일 저장소가 설정되지 않았습니다.' }, 500);
+    let r2Key: string | null = null;
+    let urlId: number | null = null;
+    let shareId: number | null = null;
+    try {
+        const up = await readUpload(c, user, form);
+        if (!up.ok) return up.res;
+
+        const title = cleanTitle(form.get('title')) || extractHtmlTitle(up.text) || cleanTitle(up.fileName.replace(/\.html?$/i, '')) || '제목 없음';
+
+        const reservedSet = await loadReservedSet(c);
+        let customSlug: string | null = null;
+        const rawSlug = form.get('custom_slug') ?? form.get('slug');
+        if (typeof rawSlug === 'string' && rawSlug.trim()) {
+            const cs = normalizeSlug(rawSlug);
+            if (!isValidCustomSlug(cs)) return c.json({ success: false, error: SLUG_FORMAT_ERROR }, 400);
+            if (reservedSet.has(cs.toLowerCase())) return c.json({ success: false, error: '사용할 수 없는 예약 주소입니다.' }, 400);
+            if (await slugTaken(c, cs)) return c.json({ success: false, error: '이미 사용 중인 주소입니다.' }, 400);
+            customSlug = cs;
+        }
+        const baseSlug = await issueBaseSlug(c, reservedSet);
+        if (!baseSlug) return c.json({ success: false, error: '주소를 만들지 못했습니다. 다시 시도해 주세요.' }, 500);
+        const publicSlug = customSlug || baseSlug;
+
+        // 1) R2 본문 (토큰 기준 키라 D1 행보다 먼저 저장 가능)
+        const token = generateShareToken();
+        r2Key = htmlR2Key(token, 1);
+        await putHtml(c, r2Key, up.bytes);
+
+        // 2) urls 행 (kind='html', original_url 은 placeholder — 리다이렉트에 쓰지 않음)
+        const urlRes = await c.env.DB.prepare(
+            `INSERT INTO urls (slug, base_slug, custom_slug, original_url, title, description, is_public, user_id, kind)
+             VALUES (?, ?, ?, ?, ?, '', 0, ?, 'html')`
+        ).bind(baseSlug, baseSlug, customSlug, '/' + publicSlug, title, user.id).run();
+        urlId = Number(urlRes.meta.last_row_id);
+
+        // 3) html_shares + 첫 판
+        // publish=0 이면 미게시로 올린다(미리보기 후 게시). 기본은 바로 게시.
+        const isPublic = form.get('publish') === '0' ? 0 : 1;
+        const shareRes = await c.env.DB.prepare(
+            "INSERT INTO html_shares (user_id, url_id, token, title, current_version, is_public) VALUES (?, ?, ?, ?, 1, ?)"
+        ).bind(user.id, urlId, token, title, isPublic).run();
+        shareId = Number(shareRes.meta.last_row_id);
+
+        await c.env.DB.batch([
+            c.env.DB.prepare(
+                "INSERT INTO html_share_versions (share_id, version, r2_key, size, file_name) VALUES (?, 1, ?, ?, ?)"
+            ).bind(shareId, r2Key, up.bytes.byteLength, up.fileName),
+            c.env.DB.prepare("UPDATE urls SET html_share_id = ? WHERE id = ?").bind(shareId, urlId),
+        ]);
+
+        chargeQuota(c, up.quotaKey, up.quotaUsed, up.dailyLimit);
+        return c.json({
+            success: true, id: shareId, url_id: urlId, token, title,
+            base_slug: baseSlug, custom_slug: customSlug, slug: publicSlug, version: 1,
+        });
+    } catch (err: any) {
+        // 중간 실패 시 만든 것 되돌리기
+        try {
+            if (shareId) await c.env.DB.prepare("DELETE FROM html_shares WHERE id = ?").bind(shareId).run();
+            if (urlId) await c.env.DB.prepare("DELETE FROM urls WHERE id = ?").bind(urlId).run();
+            if (r2Key) await c.env.MEDIA.delete(r2Key);
+        } catch { /* noop */ }
+        return c.json({ success: false, error: err.message }, 500);
+    }
+}
+
+// 새 판 올리기 (같은 주소에서 내용 바꾸기). share 는 소유 확인이 끝난 것.
+export async function replaceShareFromForm(c: any, user: Uploader, share: OwnedShare, form: FormData): Promise<Response> {
+    if (user.level < HTML_MIN_LEVEL) return c.json({ success: false, error: LEVEL_ERROR }, 403);
+    if (!c.env.MEDIA) return c.json({ success: false, error: '파일 저장소가 설정되지 않았습니다.' }, 500);
+    let r2Key: string | null = null;
+    try {
+        const up = await readUpload(c, user, form);
+        if (!up.ok) return up.res;
+
+        const maxRow = await c.env.DB.prepare(
+            "SELECT COALESCE(MAX(version), 0) AS v FROM html_share_versions WHERE share_id = ?"
+        ).bind(share.id).first() as { v: number } | null;
+        const version = Number(maxRow?.v || 0) + 1;
+
+        r2Key = htmlR2Key(share.token, version);
+        await putHtml(c, r2Key, up.bytes);
+
+        await c.env.DB.batch([
+            c.env.DB.prepare(
+                "INSERT INTO html_share_versions (share_id, version, r2_key, size, file_name) VALUES (?, ?, ?, ?, ?)"
+            ).bind(share.id, version, r2Key, up.bytes.byteLength, up.fileName),
+            c.env.DB.prepare(
+                "UPDATE html_shares SET current_version = ?, updated_at = datetime('now') WHERE id = ?"
+            ).bind(version, share.id),
+        ]);
+        r2Key = null; // 이후 실패해도 본문은 지우지 않는다
+
+        await pruneVersions(c, share.id, version);
+        await dropServeCache(c, share.token);
+        chargeQuota(c, up.quotaKey, up.quotaUsed, up.dailyLimit);
+        return c.json({ success: true, version, id: share.id, slug: share.custom_slug || share.base_slug });
+    } catch (err: any) {
+        if (r2Key) { try { await c.env.MEDIA.delete(r2Key); } catch { /* noop */ } }
+        return c.json({ success: false, error: err.message }, 500);
+    }
+}
+
 export function registerHtmlShareRoutes(api: ApiApp) {
     // GET /api/html-shares — 내 목록
     api.get('/html-shares', async (c) => {
@@ -153,75 +264,11 @@ export function registerHtmlShareRoutes(api: ApiApp) {
         }
     });
 
-    // POST /api/html-shares — multipart: file, title?, custom_slug?
+    // POST /api/html-shares — multipart: file, title?, custom_slug?, publish?
     api.post('/html-shares', async (c) => {
-        const user = c.get('user');
-        if (user.level < HTML_MIN_LEVEL) return c.json({ success: false, error: LEVEL_ERROR }, 403);
-        if (!c.env.MEDIA) return c.json({ success: false, error: '파일 저장소가 설정되지 않았습니다.' }, 500);
-
-        let r2Key: string | null = null;
-        let urlId: number | null = null;
-        let shareId: number | null = null;
         try {
-            const form = await c.req.formData();
-            const up = await readUpload(c, user, form);
-            if (!up.ok) return up.res;
-
-            const title = cleanTitle(form.get('title')) || extractHtmlTitle(up.text) || cleanTitle(up.fileName.replace(/\.html?$/i, '')) || '제목 없음';
-
-            const reservedSet = await loadReservedSet(c);
-            let customSlug: string | null = null;
-            const rawSlug = form.get('custom_slug');
-            if (typeof rawSlug === 'string' && rawSlug.trim()) {
-                const cs = normalizeSlug(rawSlug);
-                if (!isValidCustomSlug(cs)) return c.json({ success: false, error: SLUG_FORMAT_ERROR }, 400);
-                if (reservedSet.has(cs.toLowerCase())) return c.json({ success: false, error: '사용할 수 없는 예약 주소입니다.' }, 400);
-                if (await slugTaken(c, cs)) return c.json({ success: false, error: '이미 사용 중인 주소입니다.' }, 400);
-                customSlug = cs;
-            }
-            const baseSlug = await issueBaseSlug(c, reservedSet);
-            if (!baseSlug) return c.json({ success: false, error: '주소를 만들지 못했습니다. 다시 시도해 주세요.' }, 500);
-            const publicSlug = customSlug || baseSlug;
-
-            // 1) R2 본문 (토큰 기준 키라 D1 행보다 먼저 저장 가능)
-            const token = generateShareToken();
-            r2Key = htmlR2Key(token, 1);
-            await putHtml(c, r2Key, up.bytes);
-
-            // 2) urls 행 (kind='html', original_url 은 placeholder — 리다이렉트에 쓰지 않음)
-            const urlRes = await c.env.DB.prepare(
-                `INSERT INTO urls (slug, base_slug, custom_slug, original_url, title, description, is_public, user_id, kind)
-                 VALUES (?, ?, ?, ?, ?, '', 0, ?, 'html')`
-            ).bind(baseSlug, baseSlug, customSlug, '/' + publicSlug, title, user.id).run();
-            urlId = Number(urlRes.meta.last_row_id);
-
-            // 3) html_shares + 첫 판
-            // publish=0 이면 미게시로 올린다(미리보기 후 게시). 기본은 바로 게시.
-            const isPublic = form.get('publish') === '0' ? 0 : 1;
-            const shareRes = await c.env.DB.prepare(
-                "INSERT INTO html_shares (user_id, url_id, token, title, current_version, is_public) VALUES (?, ?, ?, ?, 1, ?)"
-            ).bind(user.id, urlId, token, title, isPublic).run();
-            shareId = Number(shareRes.meta.last_row_id);
-
-            await c.env.DB.batch([
-                c.env.DB.prepare(
-                    "INSERT INTO html_share_versions (share_id, version, r2_key, size, file_name) VALUES (?, 1, ?, ?, ?)"
-                ).bind(shareId, r2Key, up.bytes.byteLength, up.fileName),
-                c.env.DB.prepare("UPDATE urls SET html_share_id = ? WHERE id = ?").bind(shareId, urlId),
-            ]);
-
-            chargeQuota(c, up.quotaKey, up.quotaUsed, up.dailyLimit);
-            return c.json({
-                success: true, id: shareId, url_id: urlId, token, title,
-                base_slug: baseSlug, custom_slug: customSlug, slug: publicSlug, version: 1,
-            });
+            return await createShareFromForm(c, c.get('user'), await c.req.formData());
         } catch (err: any) {
-            // 중간 실패 시 만든 것 되돌리기
-            try {
-                if (shareId) await c.env.DB.prepare("DELETE FROM html_shares WHERE id = ?").bind(shareId).run();
-                if (urlId) await c.env.DB.prepare("DELETE FROM urls WHERE id = ?").bind(urlId).run();
-                if (r2Key) await c.env.MEDIA.delete(r2Key);
-            } catch { /* noop */ }
             return c.json({ success: false, error: err.message }, 500);
         }
     });
@@ -229,41 +276,11 @@ export function registerHtmlShareRoutes(api: ApiApp) {
     // PUT /api/html-shares/:id/file — 새 판 올리기 (같은 주소에서 내용 바꾸기)
     api.put('/html-shares/:id/file', async (c) => {
         const user = c.get('user');
-        if (user.level < HTML_MIN_LEVEL) return c.json({ success: false, error: LEVEL_ERROR }, 403);
-        if (!c.env.MEDIA) return c.json({ success: false, error: '파일 저장소가 설정되지 않았습니다.' }, 500);
-        let r2Key: string | null = null;
         try {
             const share = await ownedShare(c, c.req.param('id'), user.id);
             if (!share) return c.json({ success: false, error: NOT_FOUND }, 404);
-
-            const form = await c.req.formData();
-            const up = await readUpload(c, user, form);
-            if (!up.ok) return up.res;
-
-            const maxRow = await c.env.DB.prepare(
-                "SELECT COALESCE(MAX(version), 0) AS v FROM html_share_versions WHERE share_id = ?"
-            ).bind(share.id).first<{ v: number }>();
-            const version = Number(maxRow?.v || 0) + 1;
-
-            r2Key = htmlR2Key(share.token, version);
-            await putHtml(c, r2Key, up.bytes);
-
-            await c.env.DB.batch([
-                c.env.DB.prepare(
-                    "INSERT INTO html_share_versions (share_id, version, r2_key, size, file_name) VALUES (?, ?, ?, ?, ?)"
-                ).bind(share.id, version, r2Key, up.bytes.byteLength, up.fileName),
-                c.env.DB.prepare(
-                    "UPDATE html_shares SET current_version = ?, updated_at = datetime('now') WHERE id = ?"
-                ).bind(version, share.id),
-            ]);
-            r2Key = null; // 이후 실패해도 본문은 지우지 않는다
-
-            await pruneVersions(c, share.id, version);
-            await dropServeCache(c, share.token);
-            chargeQuota(c, up.quotaKey, up.quotaUsed, up.dailyLimit);
-            return c.json({ success: true, version });
+            return await replaceShareFromForm(c, user, share, await c.req.formData());
         } catch (err: any) {
-            if (r2Key) { try { await c.env.MEDIA.delete(r2Key); } catch { /* noop */ } }
             return c.json({ success: false, error: err.message }, 500);
         }
     });
@@ -475,4 +492,79 @@ export function registerHtmlShareAdminRoutes(adminApi: ApiApp) {
             return c.json({ success: false, error: err.message }, 500);
         }
     });
+}
+
+// ─────────────────────────────────────────────────────────────
+// 로컬에서 바로 올리기: /api/v1/html (API 키, 범위 'html' 또는 'all')
+// docs/html-publish-cli-plan.md
+// ─────────────────────────────────────────────────────────────
+export function registerHtmlV1Routes(app: PublicApp) {
+    const auth = async (c: any) => {
+        const r = await verifyApiKey(c.env.DB, readApiKey((n: string) => c.req.header(n)), 'html', HTML_MIN_LEVEL);
+        if (!r.ok) {
+            // 본문을 읽지 않고 응답하면 같은 연결의 다음 요청이 깨질 수 있어 비워 둔다
+            if (c.req.method !== 'GET') { try { await c.req.arrayBuffer(); } catch { /* noop */ } }
+            return { res: c.json({ success: false, error: r.error }, r.status) };
+        }
+        try {
+            c.executionCtx.waitUntil(c.env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?").bind(r.owner.keyId).run());
+        } catch { /* noop */ }
+        return { user: r.owner.user };
+    };
+    const origin = (c: any) => new URL(c.req.url).origin;
+
+    // GET /api/v1/html — 키 주인의 목록
+    app.get('/api/v1/html', async (c) => {
+        const a = await auth(c);
+        if ('res' in a) return a.res;
+        const { results } = await c.env.DB.prepare(
+            `SELECT h.id, h.title, h.current_version, h.is_public, h.blocked, h.updated_at,
+                    u.base_slug, u.custom_slug, u.click_count
+             FROM html_shares h JOIN urls u ON u.id = h.url_id
+             WHERE h.user_id = ? ORDER BY h.updated_at DESC`
+        ).bind(a.user.id).all();
+        const o = origin(c);
+        return c.json({ success: true, shares: (results as any[]).map((r) => ({ ...r, url: `${o}/${r.custom_slug || r.base_slug}` })) });
+    });
+
+    // POST /api/v1/html — 새로 만들기 (multipart: file, title?, slug?, publish?)
+    app.post('/api/v1/html', async (c) => {
+        const a = await auth(c);
+        if ('res' in a) return a.res;
+        try {
+            const res = await createShareFromForm(c, a.user, await c.req.formData());
+            return await withUrl(res, origin(c));
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+
+    // PUT /api/v1/html/:slug — 그 주소에 새 판 (multipart: file)
+    app.put('/api/v1/html/:slug', async (c) => {
+        const a = await auth(c);
+        if ('res' in a) return a.res;
+        try {
+            // 본문을 먼저 읽는다. 읽지 않고 404 를 주면 keep-alive 연결이 깨져 다음 요청(POST)이 실패한다.
+            const form = await c.req.formData();
+            const slug = normalizeSlug(c.req.param('slug'));
+            const share = await c.env.DB.prepare(
+                `SELECT h.id, h.url_id, h.token, h.current_version, u.base_slug, u.custom_slug, u.slug
+                 FROM html_shares h JOIN urls u ON u.id = h.url_id
+                 WHERE (u.base_slug = ? OR u.custom_slug = ? OR u.slug = ?) AND h.user_id = ?`
+            ).bind(slug, slug, slug, a.user.id).first<OwnedShare>();
+            if (!share) return c.json({ success: false, error: '그 주소의 내 HTML 공유가 없습니다.' }, 404);
+            const res = await replaceShareFromForm(c, a.user, share, form);
+            return await withUrl(res, origin(c));
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+}
+
+// 성공 응답에 공개 주소(url)를 붙인다
+async function withUrl(res: Response, origin: string): Promise<Response> {
+    if (!res.ok) return res;
+    const data: any = await res.json();
+    if (data?.slug) data.url = `${origin}/${data.slug}`;
+    return new Response(JSON.stringify(data), { status: res.status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 }

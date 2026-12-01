@@ -370,6 +370,7 @@ CREATE TABLE html_share_reports (id, share_id, reason, detail, ip_hash, created_
 | `0013_add_icon_to_site_pages.sql` | site_pages.icon 컬럼 추가 |
 | `0014_html_share.sql` | urls.html_share_id 추가; html_shares·html_share_versions 생성 (HTML 공유) |
 | `0015_html_share_reports.sql` | html_share_reports 생성 (HTML 공유 신고) |
+| `0016_api_key_scopes.sql` | api_keys.scopes 추가 ('all' 기존 키 / 'html' HTML 올리기 전용) |
 
 ### 새 마이그레이션 실행
 

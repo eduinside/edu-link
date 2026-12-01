@@ -6,9 +6,10 @@ import { generateRandomSlug, isValidCustomSlug } from './utils/slug';
 import { generateQRPngBuffer } from '../utils/qr';
 import { authMiddleware, adminMiddleware } from './middleware/auth';
 import { rateLimitMiddleware } from './middleware/rateLimit';
+import { normalizeScope, scopeAllows } from './utils/apiKey';
 import { registerSiteRoutes, registerPageRoutes, registerSectionRoutes, registerMediaRoutes, registerPublishRoutes } from './routes/sites';
 import { serveSiteById, lookupSiteBySlug } from './routes/siteRender';
-import { registerHtmlShareRoutes, registerHtmlReportRoute, registerHtmlShareAdminRoutes } from './routes/htmlShares';
+import { registerHtmlShareRoutes, registerHtmlReportRoute, registerHtmlShareAdminRoutes, registerHtmlV1Routes } from './routes/htmlShares';
 import { isContentHost, handleContentHost, serveHtmlShell } from './routes/htmlRender';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -1225,7 +1226,7 @@ api.get('/keys', async (c) => {
     }
     try {
         const { results } = await c.env.DB.prepare(
-            `SELECT id, key_prefix, name, is_active, last_used_at, created_at 
+            `SELECT id, key_prefix, name, scopes, is_active, last_used_at, created_at 
              FROM api_keys 
              WHERE user_id = ? 
              ORDER BY created_at DESC`
@@ -1248,6 +1249,7 @@ api.post('/keys', async (c) => {
     try {
         const body = await c.req.json();
         const { name } = body;
+        const scopes = normalizeScope(body?.scopes);
 
         // edulink_ 접두어를 붙인 32자리 랜덤 영파벳 문자 토큰 생성
         const rawToken = 'edulink_' + Array.from(crypto.getRandomValues(new Uint8Array(20)))
@@ -1267,10 +1269,10 @@ api.post('/keys', async (c) => {
 
         // DB 저장
         await c.env.DB.prepare(
-            `INSERT INTO api_keys (user_id, key_hash, key_prefix, name)
-             VALUES (?, ?, ?, ?)`
+            `INSERT INTO api_keys (user_id, key_hash, key_prefix, name, scopes)
+             VALUES (?, ?, ?, ?, ?)`
         )
-        .bind(user.id, key_hash, key_prefix, name || 'Default Key')
+        .bind(user.id, key_hash, key_prefix, name || 'Default Key', scopes)
         .run();
 
         // 발급된 원본 API Key는 이 응답에서만 평문 전달
@@ -1278,7 +1280,8 @@ api.post('/keys', async (c) => {
             success: true,
             api_key: rawToken,
             key_prefix,
-            name: name || 'Default Key'
+            name: name || 'Default Key',
+            scopes,
         });
     } catch (err: any) {
         return c.json({ success: false, error: err.message }, 500);
@@ -1553,6 +1556,11 @@ adminApi.patch('/upgrade-requests/:id', async (c) => {
 registerHtmlShareAdminRoutes(adminApi);
 app.route("/api/admin", adminApi);
 
+// HTML 공유: 로컬에서 바로 올리기 (API 키, 분당 20회) — docs/html-publish-cli-plan.md
+app.use('/api/v1/html', rateLimitMiddleware({ limit: 20, windowSec: 60 }));
+app.use('/api/v1/html/*', rateLimitMiddleware({ limit: 20, windowSec: 60 }));
+registerHtmlV1Routes(app);
+
 
 
 // ----------------------------------------------------
@@ -1584,13 +1592,16 @@ app.post('/api/v1/shorten', async (c) => {
             .join('');
 
         // D1에서 발급된 키의 유효 사용자 찾기
-        const keyRecord = await c.env.DB.prepare(`SELECT k.id, k.user_id, k.name, u.level FROM api_keys k JOIN users u ON k.user_id = u.id WHERE k.key_hash = ? AND k.is_active = 1`
+        const keyRecord = await c.env.DB.prepare(`SELECT k.id, k.user_id, k.name, k.scopes, u.level FROM api_keys k JOIN users u ON k.user_id = u.id WHERE k.key_hash = ? AND k.is_active = 1`
         )
         .bind(keyHash)
-        .first<{ id: number; user_id: number; name: string; level: number }>();
+        .first<{ id: number; user_id: number; name: string; scopes: string; level: number }>();
 
         if (!keyRecord) {
             return c.json({ success: false, error: '유효하지 않거나 비활성화된 API Key입니다.' }, 401);
+        }
+        if (!scopeAllows(keyRecord.scopes, 'all')) {
+            return c.json({ success: false, error: '이 API Key 는 HTML 올리기 전용입니다. 단축주소 생성에는 전체 범위 키가 필요합니다.' }, 403);
         }
 
         if (keyRecord.level < 3) {

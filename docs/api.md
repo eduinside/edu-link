@@ -331,6 +331,17 @@ UTF-8 BOM CSV 파일 다운로드. 첫 행은 `제출일시, 질문1, 질문2, .
 - 접속 통계는 `GET /api/links/:url_id/stats`, QR 은 `/qr/{slug}` 를 그대로 쓴다.
 - 신고(비로그인): `POST /api/html-report` `{ token, reason: phishing|harmful|privacy|etc, detail? }` — IP 분당 10회, 같은 IP·파일은 하루 1번으로 센다.
 
+#### 로컬에서 바로 올리기 (API 키, 분당 20회) — `docs/html-publish-cli-plan.md`
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/api/v1/html` | 키 주인의 목록 (`url` 포함) |
+| POST | `/api/v1/html` | multipart `file`, `title?`, `slug?`, `publish?` → 새로 만들기 |
+| PUT | `/api/v1/html/:slug` | multipart `file` → 그 주소(내 것)에 새 판 |
+
+- 키 범위 `html` 또는 `all` 이 필요하다. `POST /api/keys` 에 `scopes: 'html' | 'all'`(기본 `html`). `/api/v1/shorten` 은 `all` 키만.
+- 명령 도구: `scripts/edulink-publish.mjs` (`edulink.json` + `.env` 의 `EDULINK_API_KEY`).
+
 ## 관리자 API (level = 4 필요)
 
 | 메서드 | 경로 | 설명 |

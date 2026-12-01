@@ -70,6 +70,7 @@ interface ApiKeyItem {
   id: number;
   key_prefix: string;
   name: string;
+  scopes?: string;
   is_active: number;
   last_used_at: string | null;
   created_at: string;
@@ -179,6 +180,7 @@ export default function Dashboard() {
   
   // API Key 발급 상태
   const [newKeyName, setNewKeyName] = useState('');
+  const [newKeyScope, setNewKeyScope] = useState<'html' | 'all'>('html');
   const [isGeneratingKey, setIsGeneratingKey] = useState(false);
   const [generatedKeyResult, setGeneratedKeyResult] = useState<string | null>(null);
   const [showKeyResultModal, setShowKeyResultModal] = useState(false);
@@ -683,7 +685,7 @@ export default function Dashboard() {
       const res = await fetch('/api/keys', {
         method: 'POST',
         headers: getHeaders(),
-        body: JSON.stringify({ name: newKeyName || 'Default Key' })
+        body: JSON.stringify({ name: newKeyName || 'Default Key', scopes: newKeyScope })
       });
       const data = await res.json();
       if (data.success) {
@@ -2191,6 +2193,18 @@ export default function Dashboard() {
                         />
                       </div>
 
+                      <div className="space-y-1.5">
+                        <label className="font-bold text-slate-600">쓸 수 있는 범위</label>
+                        <label className="flex items-start gap-2 rounded-lg border border-slate-100 p-2 cursor-pointer">
+                          <input type="radio" name="keyScope" checked={newKeyScope === 'html'} onChange={() => setNewKeyScope('html')} className="mt-0.5" />
+                          <span><strong className="text-slate-700">HTML 올리기 전용</strong><br /><span className="text-[10px] text-slate-400">내 컴퓨터에서 명령 한 줄로 HTML 공유에 올릴 때. 단축주소는 만들 수 없습니다.</span></span>
+                        </label>
+                        <label className="flex items-start gap-2 rounded-lg border border-slate-100 p-2 cursor-pointer">
+                          <input type="radio" name="keyScope" checked={newKeyScope === 'all'} onChange={() => setNewKeyScope('all')} className="mt-0.5" />
+                          <span><strong className="text-slate-700">전체</strong><br /><span className="text-[10px] text-slate-400">단축주소 만들기와 HTML 올리기 모두.</span></span>
+                        </label>
+                      </div>
+
                       <p className="text-[10px] text-slate-400 leading-relaxed">
                         발급된 API 키는 **단 1회만 노출**됩니다. 발급 즉시 안전한 장소에 복사해 두시기 바랍니다.
                       </p>
@@ -2230,6 +2244,9 @@ export default function Dashboard() {
                                     <span className="font-bold text-slate-800 truncate">{key.name}</span>
                                     <Chip size="sm" variant="flat" color="secondary" className="px-1.5 h-5 text-[9px] font-bold">
                                       ACTIVE
+                                    </Chip>
+                                    <Chip size="sm" variant="flat" color={key.scopes === 'html' ? 'primary' : 'default'} className="px-1.5 h-5 text-[9px] font-bold">
+                                      {key.scopes === 'html' ? 'HTML 올리기 전용' : '전체'}
                                     </Chip>
                                   </div>
                                   <div className="flex items-center gap-3 text-[10px] text-slate-400">
@@ -2301,6 +2318,33 @@ export default function Dashboard() {
                           </pre>
                         </div>
 
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="bg-slate-900 border border-slate-800 text-slate-300 rounded-xl shadow-lg">
+                    <CardContent className="p-6 space-y-4">
+                      <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
+                        <Terminal className="w-4 h-4 text-emerald-400" />
+                        <h4 className="font-bold text-sm text-slate-100 font-sans">내 컴퓨터에서 HTML 공유에 바로 올리기</h4>
+                      </div>
+                      <div className="space-y-3 text-xs leading-relaxed">
+                        <p className="text-[11px] text-slate-400">
+                          'HTML 올리기 전용' 키를 프로젝트 폴더의 <code className="text-emerald-400">.env</code>에 넣고 올리기 명령을 실행하면,
+                          같은 주소에 새 판으로 올라갑니다. 주소와 QR은 그대로입니다. (분당 최대 20회)
+                        </p>
+                        <pre className="bg-slate-950 p-3 rounded-xl font-mono text-[10px] text-emerald-400 overflow-x-auto">{`# .env (커밋하지 마세요)
+EDULINK_API_KEY=edulink_your_api_key_here
+
+# edulink.json
+{ "file": "dist/app.html", "slug": "my-app" }
+
+# 올리기 (스크립트: edu-link/scripts/edulink-publish.mjs)
+node edulink-publish.mjs`}</pre>
+                        <p className="text-[10px] text-slate-500">
+                          직접 부를 때: <span className="font-mono">PUT /api/v1/html/&#123;주소&#125;</span> (새 판) ·
+                          <span className="font-mono"> POST /api/v1/html</span> (새로 만들기) · 둘 다 multipart <span className="font-mono">file</span>
+                        </p>
                       </div>
                     </CardContent>
                   </Card>
