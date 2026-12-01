@@ -10,19 +10,19 @@ type ApiApp = Hono<{ Bindings: Env; Variables: UserVariables }>;
 
 const SITE_MIN_LEVEL = 3;
 
-function normalizeSlug(raw: string): string {
+export function normalizeSlug(raw: string): string {
     let s = String(raw).trim();
     try { s = decodeURIComponent(s).normalize('NFC'); } catch { s = s.normalize('NFC'); }
     return s;
 }
 
-async function loadReservedSet(c: any): Promise<Set<string>> {
+export async function loadReservedSet(c: any): Promise<Set<string>> {
     const reserved = await c.env.DB.prepare("SELECT slug FROM reserved_slugs").all();
     return new Set((reserved.results as Array<{ slug: string }>).map((r) => r.slug.toLowerCase()));
 }
 
 // base/custom/slug 풀 전체에서 중복 여부 확인 (선택적으로 특정 id 제외)
-async function slugTaken(c: any, slug: string, exceptId?: number): Promise<boolean> {
+export async function slugTaken(c: any, slug: string, exceptId?: number): Promise<boolean> {
     const sql = exceptId
         ? "SELECT id FROM urls WHERE (base_slug = ? OR custom_slug = ? OR slug = ?) AND id != ?"
         : "SELECT id FROM urls WHERE base_slug = ? OR custom_slug = ? OR slug = ?";
@@ -49,7 +49,7 @@ async function takenSlugSet(c: any, candidates: string[]): Promise<Set<string>> 
 }
 
 // base_slug 자동 발급: 후보 12개를 1회 검사로 충돌 회피
-async function issueBaseSlug(c: any, reservedSet: Set<string>): Promise<string | null> {
+export async function issueBaseSlug(c: any, reservedSet: Set<string>): Promise<string | null> {
     const cands: string[] = [];
     for (let i = 0; i < 12; i++) {
         const cand = generateRandomSlug(6);
@@ -638,7 +638,7 @@ async function deleteMediaByUrl(c: any, url: any): Promise<void> {
 }
 
 // R2에서 프리픽스에 해당하는 객체 전체 삭제 (1000개 초과 시 cursor로 순회)
-async function deleteMediaByPrefix(c: any, prefix: string): Promise<void> {
+export async function deleteMediaByPrefix(c: any, prefix: string): Promise<void> {
     if (!c.env.MEDIA) return;
     try {
         let cursor: string | undefined;
@@ -900,7 +900,7 @@ function mediaPolicyFor(level: number): MediaPolicy {
     return MEDIA_POLICY_BY_LEVEL[level] || MEDIA_POLICY_BY_LEVEL[3];
 }
 // KST(UTC+9) 기준 오늘 날짜 — 사용자 체감상 자정(한국시간) 리셋을 위해 UTC 타임스탬프 대신 사용
-function todayKstDateKey(): string {
+export function todayKstDateKey(): string {
     return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 

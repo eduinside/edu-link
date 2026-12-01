@@ -8,6 +8,7 @@ import { authMiddleware, adminMiddleware } from './middleware/auth';
 import { rateLimitMiddleware } from './middleware/rateLimit';
 import { registerSiteRoutes, registerPageRoutes, registerSectionRoutes, registerMediaRoutes, registerPublishRoutes } from './routes/sites';
 import { serveSiteById, lookupSiteBySlug } from './routes/siteRender';
+import { registerHtmlShareRoutes } from './routes/htmlShares';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -1300,6 +1301,7 @@ registerPageRoutes(api);
 registerSectionRoutes(api);
 registerMediaRoutes(api);
 registerPublishRoutes(api);
+registerHtmlShareRoutes(api);
 
 app.route("/api", api);
 
@@ -2045,6 +2047,11 @@ app.get('/:slug', async (c) => {
                 // 에듀링크 페이지(사이트) — 게시 스냅샷 홈 서빙
                 if (urlRecord.kind === 'site' && urlRecord.site_id) {
                     return await serveSiteById(c, urlRecord.site_id, slug, []);
+                }
+                // HTML 공유 — original_url 은 placeholder 라 리다이렉트하면 안 된다.
+                // 띠 + iframe 껍데기는 2단계(docs/html-share-plan.md §4)에서 연결. 그 전까지는 SPA(없는 주소 화면).
+                if (urlRecord.kind === 'html') {
+                    return c.env.ASSETS.fetch(c.req.raw);
                 }
                 // 비활성 링크 처리
                 if (urlRecord.is_active === 0) {
