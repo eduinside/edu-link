@@ -8,6 +8,7 @@ import {
     HTML_MIN_LEVEL, HTML_KEEP_VERSIONS, htmlPolicyFor, validateHtmlUpload,
     extractHtmlTitle, cleanTitle, generateShareToken, htmlR2Key, htmlCacheKey,
 } from '../utils/htmlShare';
+import { signPreview, contentOriginFor } from './htmlRender';
 import { normalizeSlug, loadReservedSet, slugTaken, issueBaseSlug, deleteMediaByPrefix, todayKstDateKey } from './sites';
 
 type UserVariables = { user: { id: number; email: string; name: string; level: number } };
@@ -127,6 +128,26 @@ export function registerHtmlShareRoutes(api: ApiApp) {
                 "SELECT version, size, file_name, created_at FROM html_share_versions WHERE share_id = ? ORDER BY version DESC"
             ).bind(share.id).all();
             return c.json({ success: true, share, versions });
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+
+    // GET /api/html-shares/:id/preview?v=n — 소유자 미리보기 주소 (비공개·이전 판도 1시간 동안 열림)
+    api.get('/html-shares/:id/preview', async (c) => {
+        const user = c.get('user');
+        if (user.level < HTML_MIN_LEVEL) return c.json({ success: false, error: LEVEL_ERROR }, 403);
+        try {
+            const share = await ownedShare(c, c.req.param('id'), user.id);
+            if (!share) return c.json({ success: false, error: NOT_FOUND }, 404);
+            const v = Number(c.req.query('v') || share.current_version);
+            const row = await c.env.DB.prepare(
+                "SELECT version FROM html_share_versions WHERE share_id = ? AND version = ?"
+            ).bind(share.id, v).first();
+            if (!row) return c.json({ success: false, error: '그 판을 찾을 수 없습니다.' }, 404);
+            const p = await signPreview(c.env, share.token, v);
+            const url = `${contentOriginFor(new URL(c.req.url))}/${share.token}/v${v}?p=${p}`;
+            return c.json({ success: true, url, version: v });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
         }

@@ -9,6 +9,7 @@ import { rateLimitMiddleware } from './middleware/rateLimit';
 import { registerSiteRoutes, registerPageRoutes, registerSectionRoutes, registerMediaRoutes, registerPublishRoutes } from './routes/sites';
 import { serveSiteById, lookupSiteBySlug } from './routes/siteRender';
 import { registerHtmlShareRoutes } from './routes/htmlShares';
+import { isContentHost, handleContentHost, serveHtmlShell } from './routes/htmlRender';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -33,6 +34,15 @@ app.use('*', async (c, next) => {
     if (url.hostname.endsWith('.workers.dev')) {
         return c.redirect(`https://dgedu.link${url.pathname}${url.search}`, 301);
     }
+    return next();
+});
+
+// ----------------------------------------------------
+// [글로벌 미들웨어] HTML 공유 내용 host (u.dgedu.link) — 사용자 HTML 만 응답, 그 밖은 전부 404
+// docs/html-share-plan.md §1. 이 host 에서는 API·SPA·리다이렉트를 절대 처리하지 않는다.
+// ----------------------------------------------------
+app.use('*', async (c, next) => {
+    if (isContentHost(new URL(c.req.url))) return handleContentHost(c);
     return next();
 });
 
@@ -2048,10 +2058,9 @@ app.get('/:slug', async (c) => {
                 if (urlRecord.kind === 'site' && urlRecord.site_id) {
                     return await serveSiteById(c, urlRecord.site_id, slug, []);
                 }
-                // HTML 공유 — original_url 은 placeholder 라 리다이렉트하면 안 된다.
-                // 띠 + iframe 껍데기는 2단계(docs/html-share-plan.md §4)에서 연결. 그 전까지는 SPA(없는 주소 화면).
+                // HTML 공유 — 띠 + iframe 껍데기 (내용은 u.{host} 에서만 서빙, original_url 은 placeholder)
                 if (urlRecord.kind === 'html') {
-                    return c.env.ASSETS.fetch(c.req.raw);
+                    return await serveHtmlShell(c, urlRecord.id);
                 }
                 // 비활성 링크 처리
                 if (urlRecord.is_active === 0) {

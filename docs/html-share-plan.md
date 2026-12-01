@@ -29,7 +29,8 @@
 - 내용 응답 헤더:
   - `Content-Security-Policy: frame-ancestors https://dgedu.link` (다른 사이트에 끼워 넣기 차단)
   - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
-  - `Cache-Control: public, max-age=31536000, immutable` (주소에 판 번호가 있으므로)
+  - `Cache-Control: public, max-age=60` (게시 해제·차단이 곧바로 반영되도록 짧게. 미리보기는 `private, no-store`)
+  - 공개 접근은 **현재 판만**. 이전 판·비공개 판은 API가 발급한 1시간 서명(`?p=만료.HMAC`)이 있을 때만 열린다(소유자 미리보기).
   - iframe 밖에서 직접 열면(`Sec-Fetch-Dest: document`) `dgedu.link/{slug}`로 302. 띠(신고 버튼)를 거치게 한다.
 - 스크립트·CDN은 막지 않는다(격리된 출처라 위험이 내용 안에 머문다).
 - 남은 위험과 대응
@@ -95,7 +96,7 @@ ALTER TABLE urls ADD COLUMN html_share_id INTEGER;   -- kind='html'일 때 역�
 1. **호스트 분기 (index.ts 맨 앞 미들웨어)**: `Host === 'u.dgedu.link'`이면 `GET /:token/v:n`만 처리하고 나머지는 404. API·SPA·리다이렉트는 이 호스트에서 절대 응답하지 않는다.
    - 차단·비공개·삭제된 공유는 404 (공유 정보는 KV `html:{token}` → `{shareId, currentVersion, ok}` 캐시, 실패 시 D1).
 2. **`/:slug`에 `kind === 'html'` 분기**(site 분기 옆): 띠 + iframe 껍데기 HTML을 렌더한다.
-   - 띠: 제목 · '에듀링크 사용자가 올린 파일' · 전체 화면(iframe 주소를 새 탭으로) · 신고
+   - 띠: 제목 · '에듀링크 사용자가 올린 파일' · 전체 화면(iframe `requestFullscreen`. 내용 주소를 새 탭으로 열면 띠로 되돌아오므로) · 신고
    - 비공개/차단이면 안내 화면 (차단: '관리자가 공개를 중지한 파일입니다').
    - iframe `src`는 현재 판 주소 → 새 판을 올리면 주소가 바뀌어 캐시 문제 없음.
    - 클릭 통계는 기존 링크와 같은 `waitUntil` 기록.
@@ -130,3 +131,7 @@ ALTER TABLE urls ADD COLUMN html_share_id INTEGER;   -- kind='html'일 때 역�
 - 2026-12-02 1단계 완료: `0014_html_share.sql`, `utils/htmlShare.ts`(검사·제목·토큰, vitest 12개), `routes/htmlShares.ts`(목록·상세·올리기·새 판·되돌리기·수정·삭제). `/:slug`에서 `kind='html'`은 2단계 전까지 SPA로 넘긴다(placeholder 주소로 리다이렉트되는 것 방지).
 - 운영자 추가 요구(2026-12-02): 다른 링크처럼 **QR·주소 바꾸기·게시/게시 해제**가 돼야 한다. QR은 기존 `/qr/:slug`가 kind와 상관없이 동작. 게시/게시 해제는 `is_public` 전환(PATCH)으로 처리하고 3단계 UI에서 페이지 관리와 같은 버튼으로 보여 준다.
 - 첫 시험 파일: `LOCAL/local-class-assign/dist/반편성.html` (1.1MB, localStorage 사용 → 2MB 한도·서브도메인 격리 방식으로 동작해야 함).
+- 2026-12-02 2단계 완료: `routes/htmlRender.ts` — 내용 host 미들웨어(`u.` + 메인 host, 로컬은 `u.localhost:포트`), 띠+iframe 껍데기, 미리보기 서명, 클릭 기록. `GET /api/html-shares/:id/preview?v=` 추가.
+  - 로컬 확인(wrangler dev, 반편성.html 1.1MB): 껍데기 200, iframe 내용 200·CSP frame-ancestors, 직접 열기 302→껍데기, 이전 판·u 호스트의 /api·/ 404, 게시 해제 시 껍데기·내용 404(미리보기는 200), 되돌리기, QR 200, 부모→iframe 접근 SecurityError, iframe 출처 localStorage 동작.
+  - 남은 인프라 작업: Cloudflare에 `u.dgedu.link` 연결(운영자 확인 후). 현재 wrangler.jsonc 에 routes 가 없으므로 `dgedu.link`는 대시보드 커스텀 도메인으로 붙어 있는 것으로 보이며, `u.dgedu.link`도 같은 방식(Workers → edu-link → 설정 → 도메인 추가)으로 붙인다.
+  - 원격 D1 에 0014 마이그레이션 적용 필요(배포 전).
