@@ -138,8 +138,11 @@ function noticePage(title: string, message: string, status: number): Response {
 
 export async function serveHtmlShell(c: AnyCtx, urlId: number): Promise<Response> {
     const share = await c.env.DB.prepare(
-        "SELECT id, token, title, current_version, is_public, blocked FROM html_shares WHERE url_id = ?"
-    ).bind(urlId).first<{ id: number; token: string; title: string; current_version: number; is_public: number; blocked: number }>();
+        `SELECT h.id, h.token, h.title, h.current_version, h.is_public, h.blocked, v.created_at AS version_at
+         FROM html_shares h
+         LEFT JOIN html_share_versions v ON v.share_id = h.id AND v.version = h.current_version
+         WHERE h.url_id = ?`
+    ).bind(urlId).first<{ id: number; token: string; title: string; current_version: number; is_public: number; blocked: number; version_at: string | null }>();
 
     if (!share) return noticePage('없는 주소입니다', '주소를 다시 확인해 주세요.', 404);
     if (share.blocked === 1) return noticePage('공개가 중지된 파일입니다', '관리자가 이 파일의 공개를 중지했습니다.', 410);
@@ -150,6 +153,7 @@ export async function serveHtmlShell(c: AnyCtx, urlId: number): Promise<Response
     const url = new URL(c.req.url);
     const src = `${contentOriginFor(url)}/${share.token}/v${share.current_version}`;
     const title = esc(share.title);
+    const updatedAt = fmtKst(share.version_at);
     const reasonRadios = Object.entries(REPORT_REASONS)
         .map(([k, label]) => `<label><input type="radio" name="reason" value="${k}"> ${esc(label)}</label>`).join('');
     const html = `<!doctype html>
@@ -182,6 +186,11 @@ dialog textarea{width:100%;margin-top:8px;border:1px solid var(--line);border-ra
 dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 dialog .msg{font-size:12px;min-height:16px;margin:8px 0 0;color:var(--brand)}
 .btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.info{position:relative;flex:0 0 auto}
+.tip{position:absolute;right:0;top:34px;z-index:10;min-width:200px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bar);color:var(--ink);box-shadow:0 8px 24px rgba(15,23,42,.15);font-size:12px;line-height:1.6;white-space:nowrap}
+.tip[hidden]{display:none}
+.tip b{display:block;font-size:11px;color:var(--muted);font-weight:600}
+.tip .when{font-size:13px;font-weight:600}
 </style></head>
 <body>
 <header class="bar">
@@ -190,6 +199,10 @@ dialog .msg{font-size:12px;min-height:16px;margin:8px 0 0;color:var(--brand)}
   <span class="title">${title}</span>
   <span class="note">사용자가 올린 파일</span>
   <span class="sp"></span>
+  <span class="info">
+    <button class="btn" type="button" id="up" aria-expanded="false" aria-controls="upt">업데이트</button>
+    <span class="tip" id="upt" role="tooltip" hidden><b>마지막 업데이트</b><span class="when">${esc(updatedAt)}</span><br>${share.current_version}번째 판</span>
+  </span>
   <button class="btn" type="button" id="fs">전체 화면</button>
   <button class="btn" type="button" id="rp">신고</button>
 </header>
@@ -207,6 +220,12 @@ dialog .msg{font-size:12px;min-height:16px;margin:8px 0 0;color:var(--brand)}
   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
   allow="fullscreen; clipboard-write; autoplay"></iframe>
 <script>
+(function(){var b=document.getElementById('up'),t=document.getElementById('upt');
+function set(o){t.hidden=!o;b.setAttribute('aria-expanded',o?'true':'false');}
+b.addEventListener('click',function(e){e.stopPropagation();set(t.hidden);});
+document.addEventListener('click',function(e){if(!t.hidden&&!t.contains(e.target))set(false);});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')set(false);});
+window.addEventListener('blur',function(){set(false);});})();
 document.getElementById('fs').addEventListener('click',function(){var f=document.getElementById('app');(f.requestFullscreen||f.webkitRequestFullscreen||function(){}).call(f);});
 (function(){var d=document.getElementById('rd'),f=document.getElementById('rf'),m=document.getElementById('rm'),b=document.getElementById('rs');
 document.getElementById('rp').addEventListener('click',function(){m.textContent='';b.disabled=false;f.reset();d.showModal();});
@@ -225,6 +244,16 @@ fetch('/api/html-report',{method:'POST',headers:{'Content-Type':'application/jso
             'X-Frame-Options': 'SAMEORIGIN',
         },
     });
+}
+
+// D1 UTC 'YYYY-MM-DD HH:MM:SS' → 한국 시간 '2026년 12월 2일 07:37'
+export function fmtKst(utc: string | null | undefined): string {
+    if (!utc) return '알 수 없음';
+    const d = new Date(utc.replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(utc) ? '' : 'Z'));
+    if (isNaN(d.getTime())) return '알 수 없음';
+    const k = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${k.getUTCFullYear()}년 ${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일 ${p(k.getUTCHours())}:${p(k.getUTCMinutes())}`;
 }
 
 // 클릭 통계 (기존 링크와 같은 click_logs). 실패해도 화면은 나간다.

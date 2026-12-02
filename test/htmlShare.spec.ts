@@ -80,3 +80,13 @@ describe('cleanReport', () => {
         expect(cleanReport('etc', 'x'.repeat(500))?.detail).toHaveLength(300);
     });
 });
+
+describe('fmtKst', () => {
+    it('UTC 를 한국 시간으로', async () => {
+        const { fmtKst } = await import('../src/server/routes/htmlRender');
+        expect(fmtKst('2026-12-01 22:37:05')).toBe('2026년 12월 2일 07:37');
+        expect(fmtKst('2026-12-31T15:00:00Z')).toBe('2027년 1월 1일 00:00');
+        expect(fmtKst(null)).toBe('알 수 없음');
+        expect(fmtKst('nope')).toBe('알 수 없음');
+    });
+});
