@@ -59,3 +59,4 @@ ALTER TABLE api_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT 'all';  -- 'all' | 
   - 주의: 본문을 읽기 전에 응답(401·404)하면 wrangler dev 에서 같은 연결의 다음 요청이 503 이 됐다 → v1 PUT 은 본문을 먼저 읽고, 인증 실패 때도 본문을 비운다.
 - 2026-12-02 배포: 원격 D1 0016 적용, `npm run deploy`(버전 8bc83741). 운영 확인: 사이트·/api/health·/dashboard/apikeys·/ws2027 200, `/api/v1/html` 키 없음 401·틀린 키 401, u.dgedu.link 내용 200·/api 404.
   - 학교망(인증서를 바꾸는 보안 장치)에서는 wrangler 로그인 갱신이 실패한다 → 핫스폿 등 다른 망에서 배포.
+- 2026-12-02 HTML 공유 탭에 '파일을 올리는 두 가지 방법' 안내(접기) 추가: 화면/명령 비교, 키 발급(개발자 도구로 이동)·스크립트 받기·`.env`/`edulink.json` 예시·옵션·키 주의. 스크립트는 `dgedu.link/tools/edulink-publish.mjs` 로 받는다(`scripts/copy-tools.mjs` prebuild 복사, `run_worker_first` 에서 `/tools/*` 제외, `public/tools/` 는 git 제외).

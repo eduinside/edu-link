@@ -6,7 +6,9 @@ import { Button, Card, CardContent, Input, Tooltip, Chip } from '@heroui/react';
 import {
   FileCode2, Upload, Copy, ExternalLink, Trash2, Eye, Cloud, CloudOff,
   QrCode, BarChart3, Check, TrendingUp, History, RotateCcw, FileUp,
+  Terminal, KeyRound, Download, ChevronDown,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { fmtDate, SummaryCard, StatsBarChart, QrDrawer } from './PagesTab';
 
 interface ShareItem {
@@ -267,6 +269,9 @@ export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Pr
           </p>
         </CardContent>
       </Card>
+
+      {/* 올리는 방법 안내: 화면 / 명령(API 키) */}
+      <CliGuide />
 
       {/* 목록 */}
       <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
@@ -642,5 +647,84 @@ function ShareDrawer({
         </div>
       </div>
     </div>
+  );
+}
+
+// 내 컴퓨터에서 명령으로 올리기 안내 (docs/html-publish-cli-plan.md)
+const CLI_SAMPLE = `# 1) .env  (키를 적는 파일, git 에 올리지 마세요)
+EDULINK_API_KEY=edulink_발급받은_키
+
+# 2) edulink.json  (올릴 파일과 주소)
+{ "file": "dist/app.html", "slug": "my-app" }
+
+# 3) 올리기
+node edulink-publish.mjs`;
+
+function CliGuide() {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const step = 'flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[10px] font-bold text-white';
+  return (
+    <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
+      <CardContent className="p-0">
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+          className="flex w-full items-center gap-2 px-4 py-3 text-left">
+          <Terminal className="w-4 h-4 text-emerald-500" />
+          <span className="font-bold text-slate-800 text-sm">파일을 올리는 두 가지 방법</span>
+          <span className="text-[11px] text-slate-400">화면에서 올리기 · 내 컴퓨터에서 명령으로 올리기(API 키 필요)</span>
+          <ChevronDown className={`ml-auto w-4 h-4 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+        {open && (
+          <div className="border-t border-slate-100 px-4 py-4 space-y-4 text-xs leading-relaxed text-slate-600">
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="rounded-xl bg-slate-50 p-3">
+                <p className="font-bold text-slate-700 mb-1">1. 화면에서 올리기</p>
+                <p>위 'HTML 파일 올리기'에 파일을 끌어 놓습니다. 이미 올린 파일을 고칠 때는 목록의 '새 파일로 바꾸기'를 누르면 같은 주소에 새 판으로 바뀝니다.</p>
+              </div>
+              <div className="rounded-xl bg-emerald-50/60 p-3">
+                <p className="font-bold text-slate-700 mb-1">2. 내 컴퓨터에서 명령으로 올리기</p>
+                <p>앱을 직접 만들고 자주 고치는 분께 맞습니다. 프로젝트 폴더에서 명령 한 줄로 새 판을 올리므로 화면에 들어올 필요가 없습니다. 주소와 QR은 그대로입니다.</p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <p className="font-bold text-slate-700">명령으로 올리는 순서</p>
+              <div className="flex gap-2">
+                <span className={step}>1</span>
+                <div className="flex-1">
+                  <p><strong>개발자 도구</strong>에서 쓸 수 있는 범위를 <strong>'HTML 올리기 전용'</strong>으로 골라 키를 발급합니다. 키는 발급할 때 한 번 보이니 바로 복사해 두세요.</p>
+                  <Button size="sm" variant="flat" className="mt-1.5 h-7 text-[11px] bg-slate-100 text-slate-700 font-semibold" startContent={<KeyRound className="w-3 h-3" />}
+                    onClick={() => navigate('/dashboard/apikeys')}>개발자 도구 열기</Button>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <span className={step}>2</span>
+                <div className="flex-1">
+                  <p>올리기 스크립트를 받아 프로젝트 폴더에 넣습니다. 컴퓨터에 <strong>Node.js 18 이상</strong>이 있어야 합니다.</p>
+                  <Button as="a" href="/tools/edulink-publish.mjs" download size="sm" variant="flat" className="mt-1.5 h-7 text-[11px] bg-slate-100 text-slate-700 font-semibold"
+                    startContent={<Download className="w-3 h-3" />}>edulink-publish.mjs 받기</Button>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <span className={step}>3</span>
+                <p className="flex-1">프로젝트 폴더에 <span className="font-mono">.env</span>(키)와 <span className="font-mono">edulink.json</span>(올릴 파일·주소)을 만들고 명령을 실행합니다. 주소가 이미 있으면 새 판으로 바꾸고, 없으면 새로 만듭니다. 주소를 비워 두면 받은 주소를 <span className="font-mono">edulink.json</span>에 적어 둡니다.</p>
+              </div>
+              <pre className="bg-slate-900 p-3 rounded-xl font-mono text-[11px] text-emerald-300 overflow-x-auto">{CLI_SAMPLE}</pre>
+              <p className="text-[11px] text-slate-500">
+                더 쓸 수 있는 옵션: <span className="font-mono">--file</span> 파일 · <span className="font-mono">--slug</span> 주소 · <span className="font-mono">--title</span> 제목 ·
+                <span className="font-mono"> --draft</span> 게시하지 않고 새로 만들기 · <span className="font-mono">--dry-run</span> 올리지 않고 확인하기
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-1 text-[11px] text-amber-900">
+              <p className="font-bold">키를 다룰 때 주의할 점</p>
+              <p>· 키는 비밀번호와 같습니다. <span className="font-mono">.env</span> 파일은 git·메신저·공유 폴더에 올리지 마세요(<span className="font-mono">.gitignore</span>에 <span className="font-mono">.env</span> 추가).</p>
+              <p>· 'HTML 올리기 전용' 키는 HTML 공유 목록 보기·올리기에 쓰이고 단축주소는 만들 수 없습니다. 키가 새어 나갔다면 개발자 도구에서 바로 지우고 새로 발급하세요.</p>
+              <p>· 명령으로 올려도 화면에서 올릴 때와 같은 한도(고급사용자는 파일 하나 2MB, 하루 20번)가 함께 계산됩니다.</p>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }

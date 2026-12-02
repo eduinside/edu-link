@@ -6,7 +6,7 @@
   "scripts": {
     "predev": "node scripts/copy-fonts.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/copy-fonts.mjs",
+    "prebuild": "node scripts/copy-fonts.mjs && node scripts/copy-tools.mjs",
     "build": "vite build",
     "deploy": "npm run build && wrangler deploy",
     "wrangler:dev": "npm run build && wrangler dev",
