@@ -57,3 +57,5 @@ ALTER TABLE api_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT 'all';  -- 'all' | 
 - 2026-12-02 1~4단계 구현: `0016_api_key_scopes.sql`, `utils/apiKey.ts`(범위 검사, vitest), 키 발급 `scopes`, `/api/v1/shorten` 범위 확인, `createShareFromForm`/`replaceShareFromForm` 공용화, `/api/v1/html`(GET/POST/PUT), `scripts/edulink-publish.mjs`, 개발자 도구 범위 선택·사용법.
   - 로컬 확인: html 키로 shorten 403, 키 없음 401, 주소 지정 새로 만들기 → `edulink.json` 기록 → 같은 주소 새 판, all 키로 대시보드에서 만든 파일 새 판, 틀린 키 401, HTML 아님 400, `--draft` 미게시, `--dry-run`.
   - 주의: 본문을 읽기 전에 응답(401·404)하면 wrangler dev 에서 같은 연결의 다음 요청이 503 이 됐다 → v1 PUT 은 본문을 먼저 읽고, 인증 실패 때도 본문을 비운다.
+- 2026-12-02 배포: 원격 D1 0016 적용, `npm run deploy`(버전 8bc83741). 운영 확인: 사이트·/api/health·/dashboard/apikeys·/ws2027 200, `/api/v1/html` 키 없음 401·틀린 키 401, u.dgedu.link 내용 200·/api 404.
+  - 학교망(인증서를 바꾸는 보안 장치)에서는 wrangler 로그인 갱신이 실패한다 → 핫스폿 등 다른 망에서 배포.
