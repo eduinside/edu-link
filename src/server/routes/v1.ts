@@ -17,7 +17,7 @@ import {
 type UserVariables = { user: { id: number; email: string; name: string; level: number } };
 
 // 배포되는 명령(scripts/edulink.mjs)의 최신 판. 명령을 고치면 둘 다 올린다.
-export const CLI_VERSION = '0.1.0';
+export const CLI_VERSION = '0.1.1';
 
 // 그림 올리기 제한 — sites.ts MEDIA_POLICY_BY_LEVEL 과 같은 값(바꾸면 같이 바꿀 것)
 const IMAGE_POLICY: Record<number, { maxFileBytes: number; dailyLimit: number | null }> = {

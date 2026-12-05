@@ -404,3 +404,4 @@ edulink survey results <slug> [--json]                           # 개인정보 
   - 명령: `scripts/edulink/edulink.mjs` 0.1.0(사이트·HTML·단축주소·설문·QR, `--json`, 종료 코드 0~4), `SKILL.md`, `npm run test:cli`(11개).
   - 대시보드: 개발자 도구에 `CliGuideCard`(받기·준비·부탁 예시·명령·페이지 형식·알아 두기).
   - 로컬 확인: 범위(단축주소 키 403·CLI 키 200·키 없음 401·공개 qr 200), 사이트 처음 올리기→다시 올리기 0건→pull 왕복 0건→설명만 바꾸기 업로드 0→그림·파일 바꾸기→충돌 2·`--force`·pull→`--publish`→`--prune` 4/`--yes`, 단축주소·CSV·통계·QR, HTML 판·되돌리기, 설문 push·가림·부분 수정·응답 있는 문항 삭제 4.
+- 2026-12-06 운영 시험(두 키·네 기능 통과, 시험 항목은 모두 지움). 고친 것: `site publish <폴더>` 가 `site.json` 의 `public` 을 무시하고 늘 공개하던 것 → `site push --publish` 와 같은 규칙(`applySitePublic`), `public: false` 면 경고. 명령 0.1.1.

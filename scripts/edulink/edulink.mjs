@@ -13,7 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 
 // ── 종료 코드 ────────────────────────────────────────────────
 const EXIT = { OK: 0, ERROR: 1, CONFLICT: 2, QUOTA: 3, CONFIRM: 4 };
@@ -781,6 +781,15 @@ function reportErrors(errors) {
 }
 
 // 사이트 폴더 또는 주소·id → 사이트 id
+// 게시 뒤 공개 여부 맞추기. 서버에서 is_public=0 은 '게시 중단'(공개 주소 404)과 같다.
+// site.json 의 public: false 는 '게시해도 공개 주소에서는 숨김'. 돌려주는 값 = 공개 주소에서 보이는지.
+async function applySitePublic(siteId, wantPublic) {
+  const cur = (await api('GET', `/api/v1/sites/${siteId}`)).site;
+  if (!!cur.is_public !== wantPublic) await api('PATCH', `/api/v1/sites/${siteId}`, { json: { is_public: wantPublic } });
+  if (!wantPublic) warn('site.json 이 "public": false 라 게시본을 만들었지만 공개 주소에서는 보이지 않습니다. 보이게 하려면 true 로 바꾸고 다시 게시하세요.');
+  return wantPublic;
+}
+
 async function resolveSiteRef(ref) {
   if (ref && (await exists(path.join(ref, 'site.json')))) {
     const st = await loadState(ref);
@@ -824,11 +833,13 @@ async function cmdSite(sub, pos, flags) {
     return r;
   }
   if (sub === 'publish') {
+    // 폴더를 주면 site.json 의 public 을 따른다(site push --publish 와 같은 규칙). 주소·id 면 공개.
+    let wantPublic = true;
+    if (pos[0] && (await exists(path.join(pos[0], 'site.json')))) wantPublic = (await readJson(path.join(pos[0], 'site.json'))).public !== false;
     const d = await api('POST', `/api/v1/sites/${id}/publish`);
-    const site = (await api('GET', `/api/v1/sites/${id}`)).site;
-    if (!site.is_public) await api('PATCH', `/api/v1/sites/${id}`, { json: { is_public: true } });
-    log(`O 게시했습니다: ${SERVER}/${d.slug} (페이지 ${d.published}개)`);
-    return { ...d, url: `${SERVER}/${d.slug}` };
+    const visible = await applySitePublic(id, wantPublic);
+    log(`O 게시했습니다: ${SERVER}/${d.slug} (페이지 ${d.published}개)${visible ? '' : ' - 공개 주소에서는 숨김'}`);
+    return { ...d, url: `${SERVER}/${d.slug}`, public: visible };
   }
   if (sub === 'unpublish') {
     await api('POST', `/api/v1/sites/${id}/unpublish`);
@@ -1112,9 +1123,7 @@ async function sitePush(dir, flags) {
     act({ op: 'publish', text: '게시하기' });
     if (!dry) {
       published = await api('POST', `/api/v1/sites/${siteId}/publish`);
-      const isPublic = site.public !== false;
-      const s2 = (await api('GET', `/api/v1/sites/${siteId}`)).site;
-      if (!!s2.is_public !== isPublic) await api('PATCH', `/api/v1/sites/${siteId}`, { json: { is_public: isPublic } });
+      await applySitePublic(siteId, site.public !== false);
     }
   }
 

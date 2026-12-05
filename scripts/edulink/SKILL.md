@@ -76,6 +76,7 @@ site/
 }
 ```
 
+- `public`: 게시했을 때 공개 주소에서 보일지(기본 true). `false` 면 게시본은 만들지만 공개 주소는 404(편집기의 '게시 중단'과 같음). 게시할 때(`site push --publish`, `site publish <폴더>`)에 적용되고, 그냥 `site push` 로는 바뀌지 않는다. `site publish <주소|id>` 처럼 폴더 없이 게시하면 공개로 한다.
 - 페이지는 2단계까지(하위 페이지의 하위 불가). theme.colors 키: primary·bg·text·muted·accent(#색). header.navPosition: top|side|right.
 
 페이지 파일: **마크다운 줄 = 본문 블록**, **`@` 로 시작하는 줄 = 다른 블록**.
