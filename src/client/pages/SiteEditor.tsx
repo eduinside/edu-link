@@ -3,7 +3,8 @@
 //  - 3패널(페이지 트리 · 섹션 편집 · 실시간 미리보기)
 //  - 자동저장 + 저장 인디케이터, 게시 버튼/배지
 //  - prompt/confirm 전면 제거 → 모달·인라인 폼, 낙관적 업데이트
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo, memo } from 'react';
+import { renderPage, renderSectionHtml, PREVIEW_SECTIONS_ID } from '../../shared/siteTemplate';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Button, Chip, Input, Tooltip } from '@heroui/react';
 import {
@@ -26,7 +27,7 @@ function formatBytes(n: number): string {
 interface SiteDetail {
   id: number; title: string; theme: string; is_public: number;
   home_page_id: number | null; rev: number; published_rev: number; published_at: string | null;
-  slug: string; base_slug: string; custom_slug: string | null;
+  slug: string; base_slug: string; custom_slug: string | null; click_count?: number;
 }
 interface PageNode { id: number; parent_id: number | null; slug: string; title: string; depth: number; sort: number; icon: string | null; }
 interface SectionItem { id: number; type: string; content: any; sort: number; }
@@ -36,6 +37,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 const MAX_DEPTH = 1;
 
 function safeParse(s: any): any { if (typeof s !== 'string') return s ?? {}; try { return JSON.parse(s); } catch { return {}; } }
+function parseSections(rows: any[]): SectionItem[] { return (rows || []).map(s => ({ ...s, content: safeParse(s.content) })); }
 
 // 제목 → 슬러그 후보 (한글 허용, 4~20자)
 function slugify(title: string): string {
@@ -80,10 +82,17 @@ export default function SiteEditor() {
     toastTimer.current = setTimeout(() => setToast(null), 3200);
   };
 
-  // 미리보기
-  const [previewHtml, setPreviewHtml] = useState('');
+  // 미리보기: 서버에 다시 묻는 대신 브라우저에서 같은 템플릿(shared/siteTemplate)으로 바로 그린다
   const [previewDevice, setPreviewDevice] = useState<'pc' | 'mobile'>('pc');
-  const previewTimer = useRef<any>(null);
+  const [previewNonce, setPreviewNonce] = useState(0);         // 새로고침 버튼: 문서를 통째로 다시 그림
+  const [drafts, setDrafts] = useState<Record<number, any>>({}); // 저장 전 입력 중인 블록 내용(미리보기 전용)
+  const setDraft = useCallback((id: number, content: any) => setDrafts(d => ({ ...d, [id]: content })), []);
+
+  // 페이지별 블록 보관(다시 들어오면 바로 표시, 뒤에서 새로 받음)
+  const sectionsCache = useRef(new Map<number, SectionItem[]>());
+  const mutationSeq = useRef(0);   // 쓰기 요청마다 +1. 뒤에서 받은 목록이 그 사이 편집을 덮어쓰지 않게
+  const selectToken = useRef(0);
+  const [pageLoading, setPageLoading] = useState(false);
 
   // 모달
   const [pageModal, setPageModal] = useState<{ mode: 'create' | 'edit'; parentId: number | null; page?: PageNode } | null>(null);
@@ -93,24 +102,28 @@ export default function SiteEditor() {
   const designDirtyRef = useRef(false);
 
   // ─────────── 저장 상태 래퍼 ───────────
-  const markSaving = () => setSaveState('saving');
-  const markSaved = () => { setSaveState('saved'); setSavedAt(new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })); setDirty(true); schedulePreview(); };
+  const markSaving = () => { mutationSeq.current++; setSaveState('saving'); };
+  const markSaved = () => { setSaveState('saved'); setSavedAt(new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })); setDirty(true); };
   const markError = (m?: string) => { setSaveState('error'); if (m) showToast('err', m); };
 
   // ─────────── 로드 ───────────
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/sites/${siteId}`, { headers: getHeaders() });
+      // 사이트·페이지 목록·첫 페이지 블록을 한 번에 받는다 (서버도 D1 한 번 왕복)
+      const res = await fetch(`/api/sites/${siteId}?with=sections`, { headers: getHeaders() });
       const data = await res.json();
       if (!data.success) { setNotFound(true); setLoading(false); return; }
       setSite(data.site);
       setActiveTheme(safeParse(data.site.theme));
       setPages(data.pages);
       setDirty((data.site.rev || 0) > (data.site.published_rev || 0));
+      sectionsCache.current.clear();
+      setDrafts({});
       const first = (data.site.home_page_id && data.pages.find((p: PageNode) => p.id === data.site.home_page_id))
         ? data.site.home_page_id : (data.pages[0]?.id ?? null);
-      if (first) await selectPage(first, data.pages);
+      const preset = first && data.sections_page_id === first && Array.isArray(data.sections) ? parseSections(data.sections) : undefined;
+      if (first) await selectPage(first, preset);
       else { setSelectedPageId(null); setSections([]); }
     } catch (e: any) { showToast('err', '불러오기 오류: ' + e.message); }
     finally { setLoading(false); }
@@ -118,48 +131,52 @@ export default function SiteEditor() {
 
   useEffect(() => { if (Number.isFinite(siteId)) load(); }, [siteId]);
 
-  const pathForPage = useCallback((pageId: number | null, list = pages): string => {
-    if (!pageId) return '';
-    const byId = new Map(list.map(p => [p.id, p]));
-    const p = byId.get(pageId); if (!p) return '';
-    // 홈이면 '' 로 미리보기
-    if (site && site.home_page_id === pageId) return '';
-    if (p.parent_id == null) return encodeURIComponent(p.slug);
-    const parent = byId.get(p.parent_id);
-    return parent ? `${encodeURIComponent(parent.slug)}/${encodeURIComponent(p.slug)}` : encodeURIComponent(p.slug);
-  }, [pages, site]);
+  // 지금 페이지 블록이 바뀌면 보관본도 갱신 (불러오는 중에는 빈 목록을 보관하지 않음)
+  useEffect(() => {
+    if (selectedPageId && !pageLoading) sectionsCache.current.set(selectedPageId, sections);
+  }, [sections, selectedPageId, pageLoading]);
 
-  const selectPage = async (pageId: number, list = pages) => {
+  const closeDesign = () => {
+    setShowDesign(false);
+    designDirtyRef.current = false;
+    // 저장하지 않은 디자인 미리보기는 되돌린다
+    setActiveTheme(safeParse(site?.theme));
+  };
+
+  const selectPage = async (pageId: number, preset?: SectionItem[]) => {
     if (showDesign && designDirtyRef.current) {
       if (!window.confirm('변경 사항이 저장되지 않았습니다. 디자인 설정을 닫으시겠습니까?')) return;
     }
+    if (showDesign) closeDesign();
     setSelectedPageId(pageId);
-    setShowDesign(false);
-    designDirtyRef.current = false;
+    const token = ++selectToken.current;
+    if (preset) {
+      sectionsCache.current.set(pageId, preset);
+      setSections(preset); setPageLoading(false);
+      return;
+    }
+    const cached = sectionsCache.current.get(pageId);
+    if (cached) { setSections(cached); setPageLoading(false); }
+    else { setSections([]); setPageLoading(true); }
+    const seq = mutationSeq.current;
     try {
       const res = await fetch(`/api/pages/${pageId}`, { headers: getHeaders() });
       const data = await res.json();
-      if (data.success) setSections((data.sections as any[]).map(s => ({ ...s, content: safeParse(s.content) })));
-      else showToast('err', data.error || '페이지 로드 실패');
-    } catch (e: any) { showToast('err', '오류: ' + e.message); }
-    schedulePreview(pageId, list);
+      if (token !== selectToken.current) return;            // 그 사이 다른 페이지로 옮김
+      if (!data.success) { if (!cached) showToast('err', data.error || '페이지 로드 실패'); return; }
+      if (cached && seq !== mutationSeq.current) return;     // 그 사이 편집함 → 화면 쪽이 최신
+      const list = parseSections(data.sections);
+      sectionsCache.current.set(pageId, list);
+      setSections(list);
+    } catch (e: any) { if (token === selectToken.current && !cached) showToast('err', '오류: ' + e.message); }
+    finally { if (token === selectToken.current) setPageLoading(false); }
   };
 
-  // ─────────── 미리보기 (srcdoc: 인증 헤더/쿠키 모두 대응) ───────────
-  const fetchPreview = useCallback(async (pageId = selectedPageId, list = pages) => {
-    try {
-      const path = pathForPage(pageId, list);
-      const res = await fetch(`/api/sites/${siteId}/preview?path=${path}`, { headers: getHeaders() });
-      const html = await res.text();
-      setPreviewHtml(html);
-    } catch { /* 무시 */ }
-  }, [siteId, selectedPageId, pages, getHeaders, pathForPage]);
-
-  const schedulePreview = (pageId = selectedPageId, list = pages) => {
-    if (previewTimer.current) clearTimeout(previewTimer.current);
-    previewTimer.current = setTimeout(() => fetchPreview(pageId, list), 500);
+  // 새로고침: 서버에서 블록을 다시 받고 미리보기를 통째로 다시 그림
+  const refreshPreview = () => {
+    if (selectedPageId) { sectionsCache.current.delete(selectedPageId); selectPage(selectedPageId); }
+    setPreviewNonce(n => n + 1);
   };
-  useEffect(() => { if (site) fetchPreview(); /* 최초 */ }, [site?.id]);
 
   // ─────────── 사이트 필드 ───────────
   const patchSite = async (body: any, optimistic?: Partial<SiteDetail>) => {
@@ -199,7 +216,7 @@ export default function SiteEditor() {
         const np: PageNode = { id: data.id, parent_id: pageModal.parentId, slug: data.slug, title, depth: data.depth, sort: data.sort, icon: data.icon ?? icon };
         setPages(prev => [...prev, np]);
         setPageModal(null); markSaved();
-        selectPage(data.id, [...pages, np]);
+        selectPage(data.id);
       } else if (pageModal.page) {
         const res = await fetch(`/api/pages/${pageModal.page.id}`, { method: 'PATCH', headers: getHeaders(), body: JSON.stringify({ title, slug, icon }) });
         const data = await res.json();
@@ -227,9 +244,10 @@ export default function SiteEditor() {
       while (grew) { grew = false; for (const p of pages) if (p.parent_id && toRemove.has(p.parent_id) && !toRemove.has(p.id)) { toRemove.add(p.id); grew = true; } }
       const remaining = pages.filter(p => !toRemove.has(p.id));
       setPages(remaining);
+      for (const id of toRemove) sectionsCache.current.delete(id);
       if (selectedPageId && toRemove.has(selectedPageId)) {
         const next = remaining[0]?.id ?? null;
-        if (next) selectPage(next, remaining); else { setSelectedPageId(null); setSections([]); }
+        if (next) selectPage(next); else { setSelectedPageId(null); setSections([]); }
       }
       markSaved();
     } catch (e: any) { markError('네트워크 오류'); }
@@ -266,6 +284,8 @@ export default function SiteEditor() {
 
   const patchSectionContent = async (sec: SectionItem, content: any, optimistic = true) => {
     if (optimistic) setSections(prev => prev.map(s => s.id === sec.id ? { ...s, content } : s));
+    // 저장을 시작한 내용이 곧 화면 내용 - 입력 중 미리보기용 임시본은 지운다 (이후 새로 입력하면 다시 생김)
+    setDrafts(d => { if (!(sec.id in d)) return d; const n = { ...d }; delete n[sec.id]; return n; });
     markSaving();
     try {
       const res = await fetch(`/api/sections/${sec.id}`, { method: 'PATCH', headers: getHeaders(), body: JSON.stringify({ content }) });
@@ -378,6 +398,28 @@ export default function SiteEditor() {
     navigator.clipboard.writeText(url).then(() => showToast('ok', '주소 복사됨: ' + url));
   };
 
+  // 카드 동작: 값이 바뀌지 않는 함수 묶음 + 최신 상태는 ref 로 (memo 된 카드를 다시 그리지 않게)
+  const latest = useRef<any>(null);
+  latest.current = { patchSectionContent, duplicateSection, moveSection, uploadImage, uploadFile, sections };
+  const cardHandlers = useMemo<CardHandlers>(() => ({
+    save: (sec, content) => latest.current.patchSectionContent(sec, content),
+    draft: (sec, content) => setDraft(sec.id, content),
+    upload: () => latest.current.uploadImage(),
+    uploadFile: () => latest.current.uploadFile(),
+    duplicate: (sec) => latest.current.duplicateSection(sec),
+    remove: (sec) => setConfirmDel({ kind: 'section', id: sec.id, label: '이 섹션' }),
+    move: (sec, d) => {
+      const i = (latest.current.sections as SectionItem[]).findIndex(s => s.id === sec.id);
+      if (i >= 0) latest.current.moveSection(i, d);
+    },
+  }), [setDraft]);
+
+  // 미리보기용 블록: 입력 중인 임시본을 얹는다
+  const previewSections = useMemo(
+    () => sections.map(s => (s.id in drafts ? { ...s, content: drafts[s.id] } : s)),
+    [sections, drafts],
+  );
+
   // ─────────── 렌더 ───────────
   if (loading) return <FullMsg><Loader2 className="w-6 h-6 animate-spin text-blue-500" /><span className="text-slate-500 text-sm">불러오는 중…</span></FullMsg>;
   if (notFound || !site) return <FullMsg><p className="text-slate-600">사이트를 찾을 수 없거나 권한이 없습니다.</p><Button size="sm" variant="flat" onClick={() => navigate('/dashboard/pages')}>대시보드로</Button></FullMsg>;
@@ -470,12 +512,9 @@ export default function SiteEditor() {
           {showDesign ? (
             <DesignPanel
               theme={activeTheme || safeParse(site.theme)}
-              onClose={() => setShowDesign(false)}
+              onClose={closeDesign}
               onChangeDirty={(d) => { designDirtyRef.current = d; }}
-              onPreview={(t) => {
-                setActiveTheme(t);
-                fetchPreviewTheme(t);
-              }}
+              onPreview={(t) => setActiveTheme(t)}
               onSave={async (t) => {
                 const themeStr = typeof t === 'string' ? t : JSON.stringify(t);
                 const ok = await patchSite({ theme: t }, { theme: themeStr } as any);
@@ -505,16 +544,12 @@ export default function SiteEditor() {
                 <AddBtn onClick={() => addSection('embed', { html: '' })} icon={<Code className="w-3.5 h-3.5" />} tooltip="구글 폼/지도/패들릿 등 외부 HTML 아이프레임(iframe) 삽입">임베드</AddBtn>
                 <AddBtn onClick={() => addSection('divider', {})} icon={<Minus className="w-3.5 h-3.5" />} tooltip="섹션을 구분하는 가로줄 추가">구분선</AddBtn>
               </div>
-              {sections.length === 0 && <p className="text-sm text-slate-400 text-center py-10">위 버튼으로 콘텐츠를 추가하세요.</p>}
+              {pageLoading && sections.length === 0
+                ? <p className="text-sm text-slate-400 text-center py-10 inline-flex w-full items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />불러오는 중…</p>
+                : sections.length === 0 && <p className="text-sm text-slate-400 text-center py-10">위 버튼으로 콘텐츠를 추가하세요.</p>}
               <div className="space-y-3">
                 {sections.map((sec, idx) => (
-                  <SectionCard key={sec.id} sec={sec} idx={idx} total={sections.length}
-                    onSave={(content) => patchSectionContent(sec, content)}
-                    onUpload={uploadImage}
-                    onUploadFile={uploadFile}
-                    onDuplicate={sec.type === 'file' ? undefined : () => duplicateSection(sec)}
-                    onDelete={() => setConfirmDel({ kind: 'section', id: sec.id, label: '이 섹션' })}
-                    onMove={(d) => moveSection(idx, d)} />
+                  <SectionCard key={sec.id} sec={sec} idx={idx} total={sections.length} h={cardHandlers} />
                 ))}
               </div>
             </>
@@ -529,12 +564,11 @@ export default function SiteEditor() {
             <div className="flex-1" />
             <button className={`p-1 rounded ${previewDevice === 'pc' ? 'bg-slate-200 text-slate-700' : 'text-slate-400'}`} onClick={() => setPreviewDevice('pc')}><Monitor className="w-4 h-4" /></button>
             <button className={`p-1 rounded ${previewDevice === 'mobile' ? 'bg-slate-200 text-slate-700' : 'text-slate-400'}`} onClick={() => setPreviewDevice('mobile')}><Smartphone className="w-4 h-4" /></button>
-            <button className="p-1 rounded text-slate-400 hover:text-slate-700" onClick={() => fetchPreview()}><RefreshCw className="w-4 h-4" /></button>
+            <button className="p-1 rounded text-slate-400 hover:text-slate-700" title="서버에서 다시 불러와 새로 그리기" onClick={refreshPreview}><RefreshCw className="w-4 h-4" /></button>
           </div>
           <div className="flex-1 overflow-auto p-3 flex justify-center">
-            <iframe title="preview" srcDoc={previewHtml}
-              className="bg-white shadow-sm rounded-lg border border-slate-200"
-              style={{ width: previewDevice === 'mobile' ? 375 : '100%', height: '100%', minHeight: 480 }} />
+            <PreviewFrame site={site} theme={activeTheme} page={selectedPage} pages={pages} sections={previewSections}
+              nonce={previewNonce} width={previewDevice === 'mobile' ? 375 : '100%'} />
           </div>
         </section>
       </div>
@@ -558,20 +592,78 @@ export default function SiteEditor() {
     </div>
   );
 
-  // 디자인 패널의 실시간 미리보기: theme 오버라이드로 preview 요청
-  function fetchPreviewTheme(theme: any) {
-    if (previewTimer.current) clearTimeout(previewTimer.current);
-    previewTimer.current = setTimeout(async () => {
-      try {
-        const path = pathForPage(selectedPageId);
-        const res = await fetch(`/api/sites/${siteId}/preview?path=${path}&theme=${encodeURIComponent(JSON.stringify(theme))}`, { headers: getHeaders() });
-        setPreviewHtml(await res.text());
-      } catch { /* 무시 */ }
-    }, 400);
-  }
 }
 
 // ───────────────── 하위 컴포넌트 ─────────────────
+
+// 실시간 미리보기 (docs/editor-perf-research.md §3 A·B)
+//  - 공개 페이지와 같은 템플릿(shared/siteTemplate)으로 브라우저에서 그린다 → 서버 요청 없음
+//  - 머리·메뉴·디자인이 그대로면 바뀐 블록만 갈아 끼운다 → 깜빡임·스크롤 튐·유튜브/임베드 다시 불러오기 없음
+//  - 머리·메뉴·디자인이 바뀌면 문서를 통째로 다시 그리되, 같은 페이지면 스크롤 위치를 되살린다
+function PreviewFrame({ site, theme, page, pages, sections, nonce, width }: {
+  site: SiteDetail; theme: any; page: PageNode | null; pages: PageNode[]; sections: SectionItem[]; nonce: number; width: number | string;
+}) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const st = useRef({ shell: '', nonce: -1, pageId: 0, ready: false, secs: new Map<number, string>() });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const iframe = ref.current;
+      if (!iframe) return;
+      const s = st.current;
+      if (!page) { s.shell = ''; s.ready = false; iframe.srcdoc = ''; return; }
+      const slug = site.custom_slug || site.base_slug;
+      const siteR = { ...site, theme: theme ?? site.theme };
+      const shell = renderPage(siteR, page, [], pages, slug);   // 블록을 뺀 나머지(머리·메뉴·디자인·제목)
+      const parts = sections.map(x => ({ id: x.id, html: renderSectionHtml(x) }));
+      const doc = iframe.contentDocument;
+      const box = s.ready && doc ? doc.getElementById(PREVIEW_SECTIONS_ID) : null;
+
+      if (box && doc && s.shell === shell && s.nonce === nonce && s.pageId === page.id && parts.some(p => p.html)) {
+        patchPreviewSections(doc, box, parts, s.secs);
+        return;
+      }
+
+      const keepScroll = s.ready && s.pageId === page.id ? (doc?.scrollingElement?.scrollTop ?? 0) : 0;
+      s.shell = shell; s.nonce = nonce; s.pageId = page.id; s.ready = false;
+      s.secs = new Map(parts.map(p => [p.id, p.html]));
+      iframe.onload = () => {
+        s.ready = true;
+        if (keepScroll) iframe.contentDocument?.scrollingElement?.scrollTo(0, keepScroll);
+      };
+      iframe.srcdoc = renderPage(siteR, page, sections, pages, slug, { preview: true });
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [site, theme, page, pages, sections, nonce]);
+
+  return <iframe ref={ref} title="preview" className="bg-white shadow-sm rounded-lg border border-slate-200"
+    style={{ width, height: '100%', minHeight: 480 }} />;
+}
+
+// 미리보기 문서의 블록 상자들을 새 목록에 맞춘다: 내용이 바뀐 블록만 다시 쓰고, 추가·삭제·순서만 맞춘다
+function patchPreviewSections(doc: Document, box: HTMLElement, parts: Array<{ id: number; html: string }>, prev: Map<number, string>) {
+  const want = new Set(parts.map(p => p.id));
+  const existing = new Map<number, HTMLElement>();
+  for (const el of Array.from(box.children) as HTMLElement[]) {
+    const id = Number(el.dataset.secId);
+    if (id && want.has(id) && !existing.has(id)) existing.set(id, el); else el.remove();
+  }
+  parts.forEach((p, i) => {
+    let el = existing.get(p.id);
+    if (!el) {
+      el = doc.createElement('div');
+      el.dataset.secId = String(p.id);
+      el.style.display = 'contents';
+      el.innerHTML = p.html;
+    } else if (prev.get(p.id) !== p.html) {
+      el.innerHTML = p.html;
+    }
+    const at = box.children[i] ?? null;
+    if (at !== el) box.insertBefore(el, at);
+  });
+  prev.clear();
+  for (const p of parts) prev.set(p.id, p.html);
+}
 
 function FullMsg({ children }: { children: React.ReactNode }) {
   return <div className="h-screen flex flex-col items-center justify-center gap-3 bg-slate-50">{children}</div>;
@@ -652,10 +744,21 @@ function IconBtn({ children, onClick, disabled, danger, title }: { children: Rea
 
 const SEC_LABEL: Record<string, string> = { text: '본문', youtube: '유튜브', heading: '제목', divider: '구분선', link: '버튼/링크', image: '이미지', embed: '임베드(HTML)', file: '파일' };
 
-function SectionCard({ sec, idx, total, onSave, onUpload, onUploadFile, onDuplicate, onDelete, onMove }: {
-  sec: SectionItem; idx: number; total: number;
-  onSave: (content: any) => void; onUpload: () => Promise<string | null>; onUploadFile: () => Promise<UploadedFile | null>; onDuplicate?: () => void; onDelete: () => void; onMove: (d: -1 | 1) => void;
-}) {
+// 블록 카드 동작. 편집기에서 한 번만 만들어(값이 바뀌지 않음) 넘기므로 memo 된 카드가 바뀐 블록만 다시 그린다.
+interface CardHandlers {
+  save: (sec: SectionItem, content: any) => void;
+  draft: (sec: SectionItem, content: any) => void;
+  upload: () => Promise<string | null>;
+  uploadFile: () => Promise<UploadedFile | null>;
+  duplicate: (sec: SectionItem) => void;
+  remove: (sec: SectionItem) => void;
+  move: (sec: SectionItem, d: -1 | 1) => void;
+}
+
+const SectionCard = memo(function SectionCard({ sec, idx, total, h }: { sec: SectionItem; idx: number; total: number; h: CardHandlers }) {
+  const onMove = (d: -1 | 1) => h.move(sec, d);
+  const onDuplicate = sec.type === 'file' ? undefined : () => h.duplicate(sec);
+  const onDelete = () => h.remove(sec);
   return (
     <div className="border border-slate-200/80 hover:border-slate-300 shadow-sm hover:shadow rounded-xl p-4 bg-white transition-all">
       <div className="flex items-center gap-2 mb-3">
@@ -667,10 +770,10 @@ function SectionCard({ sec, idx, total, onSave, onUpload, onUploadFile, onDuplic
         {onDuplicate && <IconBtn onClick={onDuplicate} title="복제 (바로 아래에 같은 블록 추가)"><Copy className="w-4 h-4" /></IconBtn>}
         <IconBtn onClick={onDelete} danger title="삭제"><Trash2 className="w-4 h-4" /></IconBtn>
       </div>
-      <SectionBody sec={sec} onSave={onSave} onUpload={onUpload} onUploadFile={onUploadFile} />
+      <SectionBody sec={sec} onSave={(content) => h.save(sec, content)} onDraft={(content) => h.draft(sec, content)} onUpload={h.upload} onUploadFile={h.uploadFile} />
     </div>
   );
-}
+});
 
 // 블록을 추가할 때 넣는 기본 글. 입력란을 누르면 비워서 바로 새로 쓸 수 있게 한다.
 const HEADING_DEFAULT_TEXTS = ['제목', '새 페이지에 오신 것을 환영합니다!'];
@@ -679,10 +782,10 @@ const clearIfDefault = (defaults: string[]) => (e: React.FocusEvent<HTMLInputEle
   if (defaults.includes(e.target.value.trim())) e.target.value = '';
 };
 
-function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem; onSave: (c: any) => void; onUpload: () => Promise<string | null>; onUploadFile: () => Promise<UploadedFile | null> }) {
+function SectionBody({ sec, onSave, onDraft, onUpload, onUploadFile }: { sec: SectionItem; onSave: (c: any) => void; onDraft: (c: any) => void; onUpload: () => Promise<string | null>; onUploadFile: () => Promise<UploadedFile | null> }) {
   const c = sec.content || {};
 
-  if (sec.type === 'text') return <TextBody value={c.text ?? ''} onSave={(t) => onSave({ text: t, format: 'markdown' })} />;
+  if (sec.type === 'text') return <TextBody value={c.text ?? ''} onSave={(t) => onSave({ text: t, format: 'markdown' })} onDraft={(t) => onDraft({ text: t, format: 'markdown' })} />;
 
   if (sec.type === 'heading') return (
     <div className="space-y-2">
@@ -690,6 +793,7 @@ function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem
         <input className="flex-1 text-sm border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-400"
           defaultValue={c.text ?? ''} placeholder="제목 텍스트"
           onFocus={clearIfDefault(HEADING_DEFAULT_TEXTS)}
+          onChange={(e) => onDraft({ text: e.target.value.trim() || c.text || '', level: c.level || 2, bg: !!c.bg })}
           onBlur={(e) => {
             const v = e.target.value.trim();
             if (!v) { e.target.value = c.text ?? ''; return; } // 비운 채 나가면 원래 글로
@@ -721,6 +825,7 @@ function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem
       <input className="text-sm border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-400"
         defaultValue={c.label ?? ''} placeholder="버튼 이름"
         onFocus={clearIfDefault(LINK_DEFAULT_LABELS)}
+        onChange={(e) => onDraft({ ...c, label: e.target.value.trim() || c.label || '버튼' })}
         onBlur={(e) => {
           const v = e.target.value.trim();
           if (!v) { e.target.value = c.label || '버튼'; return; } // 비운 채 나가면 원래 이름으로
@@ -728,6 +833,7 @@ function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem
         }} />
       <input className="text-sm border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-400"
         defaultValue={c.url ?? ''} placeholder="https://..."
+        onChange={(e) => onDraft({ ...c, label: c.label || '버튼', url: e.target.value.trim() })}
         onBlur={(e) => onSave({ ...c, label: c.label || '버튼', url: e.target.value.trim(), style: c.style || 'button', newTab: c.newTab !== false, align: c.align || 'left' })} />
       <div className="flex gap-1.5 col-span-full items-center">
         <span className="text-xs text-slate-400 font-bold mr-1">모양:</span>
@@ -745,7 +851,7 @@ function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem
     </div>
   );
 
-  if (sec.type === 'embed') return <EmbedBody value={c.html ?? ''} onSave={(html) => onSave({ html })} />;
+  if (sec.type === 'embed') return <EmbedBody value={c.html ?? ''} onSave={(html) => onSave({ html })} onDraft={(html) => onDraft({ html })} />;
 
   if (sec.type === 'image') return (
     <div className="flex items-center gap-3">
@@ -846,12 +952,14 @@ function TextHelpButton() {
   );
 }
 
-function TextBody({ value, onSave }: { value: string; onSave: (t: string) => void }) {
+function TextBody({ value, onSave, onDraft }: { value: string; onSave: (t: string) => void; onDraft?: (t: string) => void }) {
   const [text, setText] = useState(value);
   const timer = useRef<any>(null);
   useEffect(() => { setText(value); }, []); // 최초 마운트만
   const onChange = (v: string) => {
     setText(v);
+    onDraft?.(v); // 미리보기는 바로, 저장은 잠시 뒤
+
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => onSave(v), 800); // 자동저장
   };
@@ -862,12 +970,14 @@ function TextBody({ value, onSave }: { value: string; onSave: (t: string) => voi
   );
 }
 
-function EmbedBody({ value, onSave }: { value: string; onSave: (t: string) => void }) {
+function EmbedBody({ value, onSave, onDraft }: { value: string; onSave: (t: string) => void; onDraft?: (t: string) => void }) {
   const [html, setHtml] = useState(value);
   const timer = useRef<any>(null);
   useEffect(() => { setHtml(value); }, []);
   const onChange = (v: string) => {
     setHtml(v);
+    onDraft?.(v);
+
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => onSave(v), 800);
   };

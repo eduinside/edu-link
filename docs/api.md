@@ -273,12 +273,12 @@ UTF-8 BOM CSV 파일 다운로드. 첫 행은 `제출일시, 질문1, 질문2, .
 |---|---|---|
 | GET | `/api/sites` | 내 사이트 목록 (click_count·page_count·게시 상태 포함) |
 | POST | `/api/sites` | 사이트 생성 (base_slug 자동발급, 선택 custom_slug) |
-| GET | `/api/sites/:id` | 사이트 상세 (테마 + 페이지 트리) |
+| GET | `/api/sites/:id` | 사이트 상세 (테마 + 페이지 트리 + `click_count`). `?with=sections` 면 첫 페이지(홈, 없으면 맨 앞) 블록과 `sections_page_id` 도 함께 (편집기 첫 화면, D1 batch 1회) |
 | PATCH | `/api/sites/:id` | title / custom_slug(주소변경) / is_public / home_page_id / theme |
 | DELETE | `/api/sites/:id` | 사이트 삭제 (페이지·섹션·스냅샷·urls·R2·KV 회수) |
 | POST | `/api/sites/:id/publish` | 게시 — 전 경로 렌더 → 스냅샷 교체 + `published_rev` 갱신 |
 | POST | `/api/sites/:id/unpublish` | 게시 취소 — 스냅샷 삭제 + `published_rev=0`(미게시). 초안은 유지 |
-| GET | `/api/sites/:id/preview?path=&theme=` | 소유자 초안 실시간 미리보기(HTML, no-store) |
+| GET | `/api/sites/:id/preview?path=&theme=` | 소유자 초안 미리보기(HTML, no-store). 편집기는 2026-12 부터 쓰지 않고 브라우저에서 `src/shared/siteTemplate.ts` 로 직접 그린다 (외부·확인용으로 남겨 둠) |
 | POST | `/api/sites/:id/media` | 이미지 업로드(multipart) → WebP 변환(Images 바인딩) → R2 → `/media/....webp` URL 반환 |
 
 `/api/sites/:id/media`는 회원 등급별로 다른 정책을 적용한다(초과 시 각각 400 / 429):

@@ -4,7 +4,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { SignJWT } from 'jose';
 import { generateRandomSlug, isValidCustomSlug } from './utils/slug';
 import { generateQRPngBuffer } from '../utils/qr';
-import { authMiddleware, adminMiddleware } from './middleware/auth';
+import { authMiddleware, adminMiddleware, clearUserCache } from './middleware/auth';
 import { rateLimitMiddleware } from './middleware/rateLimit';
 import { normalizeScope, scopeAllows } from './utils/apiKey';
 import { registerSiteRoutes, registerPageRoutes, registerSectionRoutes, registerMediaRoutes, registerPublishRoutes } from './routes/sites';
@@ -594,6 +594,7 @@ api.patch('/auth/profile', async (c) => {
         await c.env.DB.prepare("UPDATE users SET name = ?, affiliation = ?, updated_at = datetime('now') WHERE id = ?")
             .bind(name.trim(), aff, user.id)
             .run();
+        clearUserCache();
 
         return c.json({ success: true, message: '프로필이 업데이트되었습니다.', name: name.trim(), affiliation: aff });
     } catch (err: any) {
@@ -1492,6 +1493,7 @@ adminApi.patch('/users/:id', async (c) => {
         const result = await c.env.DB.prepare("UPDATE users SET level = ?, updated_at = datetime('now') WHERE id = ?")
             .bind(numericLevel, id)
             .run();
+        clearUserCache();
             
         if (result.meta.changes === 0) {
             return c.json({ success: false, error: '해당 사용자를 찾을 수 없습니다.' }, 404);
@@ -1543,6 +1545,7 @@ adminApi.patch('/upgrade-requests/:id', async (c) => {
             await c.env.DB.prepare(
                 "UPDATE users SET level = ?, updated_at = datetime('now') WHERE id = ?"
             ).bind(req.requested_level, req.user_id).run();
+            clearUserCache();
         }
         const msg = action === 'approve'
             ? `승급 요청이 승인되었습니다. (${req.requested_level}단계로 변경)`

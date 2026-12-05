@@ -15,8 +15,9 @@
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
 		// 단축주소(/abc)·교사 사이트는 Worker가 먼저 받아야 하므로 기본은 전부 Worker.
+		// /dashboard(편집기 포함)는 SPA 화면이라 Worker·D1(reserved_slugs 조회)을 거치지 않고 정적 자산이 바로 index.html 을 낸다.
 		// 빌드 파일·글꼴·로고·내려받기 도구(/tools/)는 정적 자산으로 바로 낸다 → 1년 캐시(_headers) 적용, D1·KV 조회와 무료 요청 한도 절약.
-		"run_worker_first": ["/*", "!/assets/*", "!/fonts/*", "!/edulink_logo.png", "!/favicon.ico", "!/robots.txt", "!/tools/*"]
+		"run_worker_first": ["/*", "!/assets/*", "!/fonts/*", "!/edulink_logo.png", "!/favicon.ico", "!/robots.txt", "!/tools/*", "!/dashboard", "!/dashboard/*"]
 	},
 	"kv_namespaces": [
 		{

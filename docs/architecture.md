@@ -37,16 +37,18 @@ edu-link/
 │   │   ├── db/
 │   │   │   └── schema.sql        # D1 전체 스키마 (정규화)
 │   │   ├── middleware/
-│   │   │   ├── auth.ts           # JWT + Cloudflare Access + 모의권한 미들웨어
+│   │   │   ├── auth.ts           # JWT + Cloudflare Access + 모의권한 미들웨어 (users 행 30초 isolate 캐시)
 │   │   │   └── rateLimit.ts      # In-Memory 기반 Rate Limiter
 │   │   ├── routes/
 │   │   │   ├── sites.ts          # 페이지: 사이트/페이지/섹션/미디어/게시 API
-│   │   │   └── siteRender.ts     # 페이지: 공개 렌더·게시 스냅샷·초안 미리보기
+│   │   │   └── siteRender.ts     # 페이지: 공개 렌더·게시 스냅샷·초안 미리보기 (템플릿은 src/shared/siteTemplate.ts)
 │   │   └── utils/
 │   │       └── slug.ts           # 슬러그 생성/검증 유틸
+│   ├── shared/
+│   │   └── siteTemplate.ts       # 페이지 HTML 템플릿(순수 함수) — 서버 공개 렌더와 편집기 미리보기가 함께 씀
 │   └── client/
 │       ├── main.tsx              # React 진입점
-│       ├── App.tsx               # React Router (탭별 /dashboard/:tab + 편집기 lazy)
+│       ├── App.tsx               # React Router (탭별 /dashboard/:tab, 첫 화면·대시보드·편집기 모두 lazy)
 │       └── pages/
 │           ├── Landing.tsx       # 메인 페이지 (단축주소 생성 + 공개 링크 목록)
 │           ├── Dashboard.tsx     # 사용자 대시보드 (링크·설문·페이지 관리 + 통계)

@@ -183,21 +183,41 @@ export function registerSiteRoutes(api: ApiApp) {
             return c.json({ success: false, error: '에듀링크 페이지 기능은 고급사용자(레벨 3) 이상 권한이 필요합니다.' }, 403);
         }
         const id = c.req.param('id');
+        // ?with=sections: 편집기 첫 화면용으로 첫 페이지(홈, 없으면 맨 앞) 블록까지 같이 준다
+        const withSections = c.req.query('with') === 'sections';
         try {
-            const site = await c.env.DB.prepare(
-                `SELECT s.id, s.title, s.theme, s.is_public, s.home_page_id, s.rev, s.published_rev, s.published_at, s.created_at, s.updated_at,
-                        u.slug, u.base_slug, u.custom_slug
-                 FROM sites s JOIN urls u ON u.id = s.url_id
-                 WHERE s.id = ? AND s.user_id = ?`
-            ).bind(id, user.id).first();
+            // 사이트·페이지·(첫 페이지 블록)을 D1 한 번 왕복(batch)으로 받는다. 페이지·블록도 소유자 조건을 건다.
+            const stmts = [
+                c.env.DB.prepare(
+                    `SELECT s.id, s.title, s.theme, s.is_public, s.home_page_id, s.rev, s.published_rev, s.published_at, s.created_at, s.updated_at,
+                            u.slug, u.base_slug, u.custom_slug, u.click_count
+                     FROM sites s JOIN urls u ON u.id = s.url_id
+                     WHERE s.id = ? AND s.user_id = ?`
+                ).bind(id, user.id),
+                c.env.DB.prepare(
+                    `SELECT p.id, p.parent_id, p.slug, p.title, p.depth, p.sort, p.icon
+                     FROM site_pages p JOIN sites s ON s.id = p.site_id
+                     WHERE p.site_id = ? AND s.user_id = ? ORDER BY p.depth, p.sort, p.id`
+                ).bind(id, user.id),
+            ];
+            if (withSections) {
+                stmts.push(c.env.DB.prepare(
+                    `SELECT id, type, content, sort FROM site_sections
+                     WHERE page_id = (
+                        SELECT p.id FROM site_pages p JOIN sites s ON s.id = p.site_id
+                        WHERE p.site_id = ? AND s.user_id = ?
+                        ORDER BY (p.id = s.home_page_id) DESC, p.depth, p.sort, p.id LIMIT 1)
+                     ORDER BY sort, id`
+                ).bind(id, user.id));
+            }
+            const [siteRes, pagesRes, secRes] = await c.env.DB.batch(stmts);
+            const site = (siteRes.results as any[])[0];
             if (!site) return c.json({ success: false, error: '사이트를 찾을 수 없거나 권한이 없습니다.' }, 404);
+            const pages = pagesRes.results as any[];
 
-            const { results: pages } = await c.env.DB.prepare(
-                `SELECT id, parent_id, slug, title, depth, sort, icon
-                 FROM site_pages WHERE site_id = ? ORDER BY depth, sort, id`
-            ).bind(id).all();
-
-            return c.json({ success: true, site, pages });
+            if (!withSections) return c.json({ success: true, site, pages });
+            const first = (site.home_page_id && pages.find(p => p.id === site.home_page_id)) ? site.home_page_id : (pages[0]?.id ?? null);
+            return c.json({ success: true, site, pages, sections_page_id: first, sections: first ? secRes.results : [] });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
         }
@@ -363,7 +383,12 @@ async function ownedPage(c: any, pageId: number | string, userId: number) {
 }
 
 async function bumpRev(c: any, siteId: number | string) {
-    await c.env.DB.prepare("UPDATE sites SET rev = rev + 1, updated_at = datetime('now') WHERE id = ?").bind(siteId).run();
+    await bumpRevStmt(c, siteId).run();
+}
+
+// 쓰기 문장과 한 batch 로 묶어 D1 왕복을 줄일 때 쓴다 (docs/editor-perf-research.md §3 E2)
+function bumpRevStmt(c: any, siteId: number | string) {
+    return c.env.DB.prepare("UPDATE sites SET rev = rev + 1, updated_at = datetime('now') WHERE id = ?").bind(siteId);
 }
 
 // 형제 내 slug 중복 여부 (parent_id NULL 처리 포함)
@@ -465,12 +490,23 @@ export function registerPageRoutes(api: ApiApp) {
         const user = c.get('user');
         if (user.level < SITE_MIN_LEVEL) return c.json({ success: false, error: '권한이 필요합니다.' }, 403);
         try {
-            const page = await ownedPage(c, c.req.param('id'), user.id);
+            // 페이지 확인과 블록 목록을 한 번 왕복으로 (블록 쪽도 소유자 조건)
+            const pageId = c.req.param('id');
+            const [pageRes, secRes] = await c.env.DB.batch([
+                c.env.DB.prepare(
+                    `SELECT p.id, p.site_id, p.parent_id, p.slug, p.title, p.depth, p.sort, p.icon
+                     FROM site_pages p JOIN sites s ON s.id = p.site_id
+                     WHERE p.id = ? AND s.user_id = ?`
+                ).bind(pageId, user.id),
+                c.env.DB.prepare(
+                    `SELECT sec.id, sec.type, sec.content, sec.sort
+                     FROM site_sections sec JOIN site_pages p ON p.id = sec.page_id JOIN sites s ON s.id = p.site_id
+                     WHERE sec.page_id = ? AND s.user_id = ? ORDER BY sec.sort, sec.id`
+                ).bind(pageId, user.id),
+            ]);
+            const page = (pageRes.results as any[])[0];
             if (!page) return c.json({ success: false, error: '페이지를 찾을 수 없거나 권한이 없습니다.' }, 404);
-            const { results: sections } = await c.env.DB.prepare(
-                "SELECT id, type, content, sort FROM site_sections WHERE page_id = ? ORDER BY sort, id"
-            ).bind(page.id).all();
-            return c.json({ success: true, page, sections });
+            return c.json({ success: true, page, sections: secRes.results });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
         }
@@ -539,10 +575,12 @@ export function registerPageRoutes(api: ApiApp) {
 
             const newIcon = body.icon !== undefined ? (body.icon === null ? null : String(body.icon).slice(0, 10)) : page.icon;
 
-            await c.env.DB.prepare(
-                "UPDATE site_pages SET title = ?, slug = ?, parent_id = ?, depth = ?, icon = ?, updated_at = datetime('now') WHERE id = ?"
-            ).bind(newTitle, newSlug, newParentId, newDepth, newIcon, id).run();
-            await bumpRev(c, page.site_id);
+            await c.env.DB.batch([
+                c.env.DB.prepare(
+                    "UPDATE site_pages SET title = ?, slug = ?, parent_id = ?, depth = ?, icon = ?, updated_at = datetime('now') WHERE id = ?"
+                ).bind(newTitle, newSlug, newParentId, newDepth, newIcon, id),
+                bumpRevStmt(c, page.site_id),
+            ]);
 
             return c.json({ success: true });
         } catch (err: any) {
@@ -602,17 +640,20 @@ export function registerPageRoutes(api: ApiApp) {
             const body = await c.req.json();
             const order = Array.isArray(body.order) ? body.order : null;
             if (!order || !order.length) return c.json({ success: false, error: 'order 배열이 필요합니다.' }, 400);
-            // 모두 같은 사용자 소유 페이지인지 확인
-            let siteId: number | null = null;
-            for (const pid of order) {
-                const p = await ownedPage(c, pid, user.id) as any;
-                if (!p) return c.json({ success: false, error: '페이지를 찾을 수 없거나 권한이 없습니다.' }, 404);
-                siteId = p.site_id;
-            }
-            await c.env.DB.batch(order.map((pid: number, idx: number) =>
+            // 모두 같은 사용자 소유 페이지인지 한 번에 확인 (페이지마다 따로 묻던 것을 1회로)
+            const ids = [...new Set(order.map((x: any) => Number(x)))] as number[];
+            if (ids.some(n => !Number.isInteger(n))) return c.json({ success: false, error: 'order 배열이 올바르지 않습니다.' }, 400);
+            const { results: owned } = await c.env.DB.prepare(
+                `SELECT p.id, p.site_id FROM site_pages p JOIN sites s ON s.id = p.site_id
+                 WHERE s.user_id = ? AND p.id IN (${ids.map(() => '?').join(',')})`
+            ).bind(user.id, ...ids).all();
+            if ((owned as any[]).length !== ids.length) return c.json({ success: false, error: '페이지를 찾을 수 없거나 권한이 없습니다.' }, 404);
+            const siteId: number | null = (owned as any[])[0]?.site_id ?? null;
+            const stmts = order.map((pid: number, idx: number) =>
                 c.env.DB.prepare("UPDATE site_pages SET sort = ? WHERE id = ?").bind(idx, pid)
-            ));
-            if (siteId) await bumpRev(c, siteId);
+            );
+            if (siteId) stmts.push(bumpRevStmt(c, siteId));
+            await c.env.DB.batch(stmts);
             return c.json({ success: true });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
@@ -814,10 +855,12 @@ export function registerSectionRoutes(api: ApiApp) {
                 .bind(page.id).first<{ m: number }>();
             const sort = (maxRow?.m ?? -1) + 1;
 
-            const res = await c.env.DB.prepare(
-                "INSERT INTO site_sections (page_id, type, content, sort) VALUES (?, ?, ?, ?)"
-            ).bind(page.id, type, JSON.stringify(content), sort).run();
-            await bumpRev(c, page.site_id);
+            const [res] = await c.env.DB.batch([
+                c.env.DB.prepare(
+                    "INSERT INTO site_sections (page_id, type, content, sort) VALUES (?, ?, ?, ?)"
+                ).bind(page.id, type, JSON.stringify(content), sort),
+                bumpRevStmt(c, page.site_id),
+            ]);
 
             return c.json({ success: true, id: Number(res.meta.last_row_id), type, content, sort });
         } catch (err: any) {
@@ -828,7 +871,7 @@ export function registerSectionRoutes(api: ApiApp) {
     // 섹션 소유권 조인 헬퍼
     const ownedSection = async (c: any, sectionId: number | string, userId: number) =>
         await c.env.DB.prepare(
-            `SELECT sec.id, sec.page_id, sec.type, p.site_id
+            `SELECT sec.id, sec.page_id, sec.type, sec.content, p.site_id
              FROM site_sections sec JOIN site_pages p ON p.id = sec.page_id JOIN sites s ON s.id = p.site_id
              WHERE sec.id = ? AND s.user_id = ?`
         ).bind(sectionId, userId).first();
@@ -848,15 +891,15 @@ export function registerSectionRoutes(api: ApiApp) {
 
             // 이미지·파일 교체 시 이전 R2 객체 삭제
             if (MEDIA_SECTION_TYPES.includes(sec.type)) {
-                const old = await c.env.DB.prepare("SELECT content FROM site_sections WHERE id = ?").bind(sec.id).first<{ content: string }>();
                 let oldUrl: string | undefined;
-                try { oldUrl = JSON.parse(old?.content || '{}').url; } catch { /* noop */ }
+                try { oldUrl = JSON.parse(sec.content || '{}').url; } catch { /* noop */ }
                 if (oldUrl && oldUrl !== content.url) await deleteMediaByUrl(c, oldUrl);
             }
 
-            await c.env.DB.prepare("UPDATE site_sections SET content = ? WHERE id = ?")
-                .bind(JSON.stringify(content), sec.id).run();
-            await bumpRev(c, sec.site_id);
+            await c.env.DB.batch([
+                c.env.DB.prepare("UPDATE site_sections SET content = ? WHERE id = ?").bind(JSON.stringify(content), sec.id),
+                bumpRevStmt(c, sec.site_id),
+            ]);
             return c.json({ success: true, content });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
@@ -872,13 +915,14 @@ export function registerSectionRoutes(api: ApiApp) {
             if (!sec) return c.json({ success: false, error: '섹션을 찾을 수 없거나 권한이 없습니다.' }, 404);
             // 이미지·파일 섹션이면 R2 객체도 삭제
             if (MEDIA_SECTION_TYPES.includes(sec.type)) {
-                const row = await c.env.DB.prepare("SELECT content FROM site_sections WHERE id = ?").bind(sec.id).first<{ content: string }>();
                 let url: string | undefined;
-                try { url = JSON.parse(row?.content || '{}').url; } catch { /* noop */ }
+                try { url = JSON.parse(sec.content || '{}').url; } catch { /* noop */ }
                 if (url) await deleteMediaByUrl(c, url);
             }
-            await c.env.DB.prepare("DELETE FROM site_sections WHERE id = ?").bind(sec.id).run();
-            await bumpRev(c, sec.site_id);
+            await c.env.DB.batch([
+                c.env.DB.prepare("DELETE FROM site_sections WHERE id = ?").bind(sec.id),
+                bumpRevStmt(c, sec.site_id),
+            ]);
             return c.json({ success: true });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
@@ -896,9 +940,8 @@ export function registerSectionRoutes(api: ApiApp) {
             if (!DUPLICABLE_SECTION_TYPES.includes(sec.type)) {
                 return c.json({ success: false, error: '파일 블록은 페이지마다 1개라서 복제할 수 없습니다.' }, 400);
             }
-            const row = await c.env.DB.prepare("SELECT content FROM site_sections WHERE id = ?").bind(sec.id).first<{ content: string }>();
             let content: any = {};
-            try { content = JSON.parse(row?.content || '{}'); } catch { /* noop */ }
+            try { content = JSON.parse(sec.content || '{}'); } catch { /* noop */ }
 
             if (sec.type === 'image') {
                 const srcKey = mediaKeyFromUrl(content.url);
@@ -922,10 +965,10 @@ export function registerSectionRoutes(api: ApiApp) {
                 order.push(r.id);
                 if (r.id === sec.id) order.push(newId);
             }
-            await c.env.DB.batch(order.map((sid, idx) =>
-                c.env.DB.prepare("UPDATE site_sections SET sort = ? WHERE id = ?").bind(idx, sid)
-            ));
-            await bumpRev(c, sec.site_id);
+            await c.env.DB.batch([
+                ...order.map((sid, idx) => c.env.DB.prepare("UPDATE site_sections SET sort = ? WHERE id = ?").bind(idx, sid)),
+                bumpRevStmt(c, sec.site_id),
+            ]);
             return c.json({ success: true, id: newId, type: sec.type, content, order });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
@@ -945,10 +988,11 @@ export function registerSectionRoutes(api: ApiApp) {
             const page = await ownedPage(c, pageId, user.id) as any;
             if (!page) return c.json({ success: false, error: '페이지를 찾을 수 없거나 권한이 없습니다.' }, 404);
 
-            await c.env.DB.batch(order.map((sid: number, idx: number) =>
-                c.env.DB.prepare("UPDATE site_sections SET sort = ? WHERE id = ? AND page_id = ?").bind(idx, sid, pageId)
-            ));
-            await bumpRev(c, page.site_id);
+            await c.env.DB.batch([
+                ...order.map((sid: number, idx: number) =>
+                    c.env.DB.prepare("UPDATE site_sections SET sort = ? WHERE id = ? AND page_id = ?").bind(idx, sid, pageId)),
+                bumpRevStmt(c, page.site_id),
+            ]);
             return c.json({ success: true });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
@@ -1146,7 +1190,9 @@ export function registerPublishRoutes(api: ApiApp) {
             const owned = await c.env.DB.prepare("SELECT id FROM sites WHERE id = ? AND user_id = ?").bind(id, user.id).first();
             if (!owned) return c.json({ success: false, error: '사이트를 찾을 수 없거나 권한이 없습니다.' }, 404);
 
-            const rendered = await renderAllSnapshots(c, Number(id));
+            // 이번 게시 시각(D1 datetime('now') 과 같은 UTC 'YYYY-MM-DD HH:MM:SS'). 스냅샷 꼬리말과 published_at 에 같은 값을 쓴다.
+            const publishedAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
+            const rendered = await renderAllSnapshots(c, Number(id), { publishedAt });
             if (!rendered) return c.json({ success: false, error: '렌더에 실패했습니다.' }, 500);
             if (!rendered.snapshots.length) return c.json({ success: false, error: '게시할 페이지가 없습니다. 페이지를 먼저 추가하세요.' }, 400);
 
@@ -1161,8 +1207,8 @@ export function registerPublishRoutes(api: ApiApp) {
                 ).bind(id, snap.path, snap.html, pubRev));
             }
             stmts.push(c.env.DB.prepare(
-                "UPDATE sites SET rev = MAX(rev, ?), published_rev = ?, published_at = datetime('now') WHERE id = ?"
-            ).bind(pubRev, pubRev, id));
+                "UPDATE sites SET rev = MAX(rev, ?), published_rev = ?, published_at = ? WHERE id = ?"
+            ).bind(pubRev, pubRev, publishedAt, id));
             await c.env.DB.batch(stmts);
 
             const actualPageCount = rendered.snapshots.filter(s => s.path !== '').length;
