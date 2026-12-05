@@ -1,6 +1,6 @@
 // src/client/pages/Dashboard.tsx
 import React, { useState, useEffect, useRef, useMemo, memo, useDeferredValue } from 'react';
-import { CliGuideCard } from './CliGuideCard';
+
 import { Input } from '@heroui/react';
 import {
   Tooltip, SummaryCard, SummaryGrid, SectionCard, EmptyState, DataTable, TD, SlugCell, TitleCell, ActionsCell,
@@ -50,6 +50,8 @@ import PagesTab from './PagesTab';
 import HtmlShareTab from './HtmlShareTab';
 import GuideTab from './GuideTab';
 import NoticesTab from './NoticesTab';
+import DevToolsTab, { CopyBlock } from './DevToolsTab';
+import ProfileTab from './ProfileTab';
 import AdminHtmlShares from './AdminHtmlShares';
 import { FileCode2 } from 'lucide-react';
 import { FileText } from 'lucide-react';
@@ -718,7 +720,7 @@ export default function Dashboard() {
 
   // API Key 삭제/폐기
   const handleDeleteApiKey = async (id: number) => {
-    if (!confirm('이 API Key를 폐기하시겠습니까? 폐기 즉시 외부 연동 서비스의 호출이 불가능해집니다.')) return;
+    if (!confirm('이 API 키를 지울까요? 이 키로 하던 요청이 바로 막히고, 지운 키는 되살릴 수 없습니다.')) return;
 
     try {
       const res = await fetch(`/api/keys/${id}`, {
@@ -727,7 +729,7 @@ export default function Dashboard() {
       });
       const data = await res.json();
       if (data.success) {
-        setSuccessMsg('API 키가 안전하게 폐기되었습니다.');
+        setSuccessMsg('API 키를 지웠습니다.');
         fetchApiKeys();
       } else {
         alert(data.error || '폐기 실패');
@@ -1106,7 +1108,7 @@ export default function Dashboard() {
             {activeTab === 'surveys' && '설문 관리'}
             {activeTab === 'pages' && '페이지 관리'}
             {activeTab === 'html' && 'HTML 공유'}
-            {activeTab === 'apikeys' && '개발자 도구 (API Keys)'}
+            {activeTab === 'apikeys' && '개발자 도구'}
             {activeTab === 'profile' && '개인정보관리'}
             {activeTab === 'guide' && '에듀링크 활용방법'}
             {activeTab === 'notices' && '에듀링크 공지사항'}
@@ -1821,350 +1823,34 @@ export default function Dashboard() {
           )}
 
           {/* API Keys 탭 */}
-          {activeTab === 'apikeys' && (
-            user && user.level < 3 ? (
-              <div className="bg-white border border-slate-100 rounded-xl p-6 shadow-sm">
-                <div className="text-center flex flex-col items-center gap-4 py-8">
-                  <div className="bg-amber-50 p-4 rounded-xl text-amber-500">
-                    <ShieldAlert className="w-10 h-10" />
-                  </div>
-                  <div className="space-y-1.5 max-w-md mx-auto">
-                    <h3 className="font-bold text-base text-slate-800">개발자 도구 권한이 제한되어 있습니다</h3>
-                    <p className="text-xs text-slate-400 leading-relaxed">
-                      API Key 발급 및 외부 연동 OpenAPI 가이드는 <strong>(3)단계 고급사용자</strong> 등급 이상부터 액세스하실 수 있습니다.<br />
-                      현재 등급은 <strong>{user.level === 2 ? '2단계: 인증사용자' : '1단계: 일반회원'}</strong>이며, 최고관리자에게 승급 인증을 요청해 주시기 바랍니다.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 xl:grid-cols-3 gap-8 items-start">
-                
-                <div className="bg-white border border-slate-100 rounded-xl shadow-sm xl:sticky xl:top-8">
-                  <div className="p-6 space-y-4">
-                    <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                      <KeyRound className="w-4 h-4 text-brand-600" />
-                      <h4 className="font-bold text-sm text-slate-800">새 API Key 발급</h4>
-                    </div>
-
-                    <form onSubmit={handleGenerateApiKey} className="space-y-4 text-xs">
-                      <div className="space-y-1.5">
-                        <label className="font-bold text-slate-600">키 이름 (용도 구분용)</label>
-                        <Input
-                          required
-                          placeholder="예: 학교 홈페이지 연동 API"
-                          value={newKeyName}
-                          onChange={(e) => setNewKeyName(e.target.value)}
-                          className="w-full"
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="font-bold text-slate-600">쓸 곳</label>
-                        <label className="flex items-start gap-2 rounded-lg border border-slate-100 p-2 cursor-pointer">
-                          <input type="radio" name="keyScope" checked={newKeyScope === 'cli'} onChange={() => setNewKeyScope('cli')} className="mt-0.5" />
-                          <span><strong className="text-slate-700">CLI용</strong><br /><span className="text-[10px] text-slate-400">Claude Code 같은 AI 도구나 내 컴퓨터 명령으로 HTML 공유·단축주소·설문·페이지를 만들고 고칠 때.</span></span>
-                        </label>
-                        <label className="flex items-start gap-2 rounded-lg border border-slate-100 p-2 cursor-pointer">
-                          <input type="radio" name="keyScope" checked={newKeyScope === 'shorten'} onChange={() => setNewKeyScope('shorten')} className="mt-0.5" />
-                          <span><strong className="text-slate-700">단축주소 만들기</strong><br /><span className="text-[10px] text-slate-400">다른 사이트·프로그램에서 단축주소를 만들 때(아래 연동 안내). 그 밖의 기능은 쓸 수 없습니다.</span></span>
-                        </label>
-                      </div>
-
-                      <p className="text-[10px] text-slate-400 leading-relaxed">
-                        발급한 API 키는 <strong>한 번만</strong> 보여 드립니다. 바로 안전한 곳에 복사해 두세요.
-                      </p>
-
-                      <ActionButton tone="primary" type="submit" loading={isGeneratingKey} full className="mt-2">
-                        키 발급하기
-                      </ActionButton>
-                    </form>
-                  </div>
-                </div>
-
-                <div className="xl:col-span-2 space-y-6">
-                  
-                  <div className="space-y-3">
-                    <h4 className="font-bold text-sm text-slate-800">내 API Keys</h4>
-
-                    {apiKeys.length === 0 ? (
-                      <div className="bg-white border border-slate-100 rounded-xl py-12 shadow-sm">
-                        <div className="text-center flex flex-col items-center gap-2">
-                          <KeyRound className="w-10 h-10 text-slate-200" />
-                          <p className="text-xs text-slate-400 font-medium">아직 발급받은 API 키가 존재하지 않습니다.</p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {apiKeys.map((key) => {
-                          return (
-                            <div key={key.id} className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                              <div className="p-4 flex items-center justify-between gap-4 text-xs">
-                                <div className="space-y-1 flex-1 min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-bold text-slate-800 truncate">{key.name}</span>
-                                    <StatusBadge tone="success">사용 중</StatusBadge>
-                                    <StatusBadge tone={key.scopes === 'cli' || key.scopes === 'html' ? 'brand' : 'default'}>{key.scopes === 'cli' || key.scopes === 'html' ? 'CLI용' : '단축주소용'}</StatusBadge>
-                                  </div>
-                                  <div className="flex items-center gap-3 text-[10px] text-slate-400">
-                                    <span>키 식별: <code className="bg-slate-50 px-1 py-0.5 rounded font-mono font-bold text-brand-600">{key.key_prefix}</code></span>
-                                    <span>발급일: {formatDate(key.created_at)}</span>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-6">
-                                  <div className="text-right text-[10px] text-slate-400">
-                                    <p className="font-bold">마지막 사용</p>
-                                    <p className="font-mono text-slate-500 font-semibold">{formatDate(key.last_used_at)}</p>
-                                  </div>
-
-                                  <IconAction tip="API 키 삭제" tone="danger" onClick={() => handleDeleteApiKey(key.id)}>
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </IconAction>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="bg-slate-900 border border-slate-800 text-slate-300 rounded-xl shadow-lg">
-                    <div className="p-6 space-y-4">
-                      <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
-                        <Terminal className="w-4 h-4 text-emerald-400" />
-                        <h4 className="font-bold text-sm text-slate-100 font-sans">OpenAPI v1 단축주소 연동 가이드</h4>
-                      </div>
-
-                      <div className="space-y-4 text-xs leading-relaxed">
-                        <p className="text-[11px] text-slate-400">
-                          '단축주소 만들기' 키(또는 CLI용 키)를 헤더에 넣어 다른 서비스에서 단축주소를 만들 수 있습니다.
-                        </p>
-
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-1.5 font-bold text-slate-200">
-                            <StatusBadge tone="success">POST</StatusBadge>
-                            <span className="font-mono">/api/v1/shorten</span>
-                          </div>
-                          
-                          <p className="text-[10px] text-slate-400">Headers:</p>
-                          <pre className="bg-slate-950 p-3 rounded-xl font-mono text-[10px] text-emerald-400 overflow-x-auto">
-  {`Content-Type: application/json
-  x-api-key: edulink_your_api_key_here`}
-                          </pre>
-
-                          <p className="text-[10px] text-slate-400">Request Body (JSON):</p>
-                          <pre className="bg-slate-950 p-3 rounded-xl font-mono text-[10px] text-blue-400 overflow-x-auto">
-  {`{
-    "original_url": "https://school.go.kr/notice/123",
-    "slug": "notice-123" (선택, 4~20자 영숫자/한글/하이픈),
-    "is_public": true (선택, 메인 공개 여부 - 기본 false),
-    "title": "연동 공지 링크" (선택),
-    "description": "API 생성 주소" (선택)
-  }`}
-                          </pre>
-                        </div>
-
-                      </div>
-                    </div>
-                  </div>
-
-                  <CliGuideCard />
-
-                </div>
-
-              </div>
-            )
+          {/* 개발자 도구 탭 (DevToolsTab.tsx) */}
+          {activeTab === 'apikeys' && user && (
+            <DevToolsTab
+              level={user.level}
+              apiKeys={apiKeys}
+              newKeyName={newKeyName}
+              setNewKeyName={setNewKeyName}
+              newKeyScope={newKeyScope}
+              setNewKeyScope={setNewKeyScope}
+              onGenerate={handleGenerateApiKey}
+              isGenerating={isGeneratingKey}
+              onDelete={handleDeleteApiKey}
+              goProfile={() => { setNewProfileName(user.name); setNewProfileAffiliation(user.affiliation || ''); setActiveTab('profile'); }}
+            />
           )}
 
-          {/* 개인정보관리 탭 */}
+          {/* 개인정보관리 탭 (ProfileTab.tsx) */}
           {activeTab === 'profile' && user && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start animate-fade-in">
-              
-              {/* 성함 변경 카드 */}
-              <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                <div className="p-6 space-y-5 text-xs">
-                  <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                    <User className="w-4 h-4 text-brand-600" />
-                    <h4 className="font-bold text-sm text-slate-800">개인정보 수정</h4>
-                  </div>
-
-                  <form onSubmit={handleUpdateProfile} className="space-y-4">
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-slate-600">이메일 주소 (수정 불가)</label>
-                      <Input
-                        value={user.email}
-                        disabled
-                        className="w-full opacity-70 cursor-not-allowed"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-slate-600">사용자명 (성함)</label>
-                      <Input
-                        required
-                        placeholder="이름 입력"
-                        value={newProfileName}
-                        onChange={(e) => setNewProfileName(e.target.value)}
-                        className="w-full"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-slate-600">소속 (학교/기관명)</label>
-                      <Input
-                        placeholder="대구광역시교육청 / 대구○○초등학교"
-                        value={newProfileAffiliation}
-                        onChange={(e) => setNewProfileAffiliation(e.target.value)}
-                        className="w-full"
-                      />
-                    </div>
-
-                    <ActionButton tone="primary" type="submit" loading={isUpdatingProfile} full className="mt-2">
-                      변경사항 저장
-                    </ActionButton>
-                  </form>
-                </div>
-              </div>
-
-              {/* 등급 정보 상세 테이블 카드 */}
-              <div className="bg-white border border-slate-100 rounded-xl shadow-sm lg:col-span-2">
-                <div className="p-6 space-y-4">
-                  <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                    <ShieldCheck className="w-4 h-4 text-brand-600" />
-                    <h4 className="font-bold text-sm text-slate-800">회원등급 가이드</h4>
-                  </div>
-
-                  <div className="space-y-2 text-xs">
-                    <p className="text-slate-500 mb-3 leading-normal">
-                      에듀링크는 공공 및 교직원 전용 서비스를 위해 회원 등급제를 운영하고 있습니다.
-                    </p>
-
-                    <div className="space-y-3">
-                      <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${user.level === 1 ? 'bg-brand-50/30 border-brand-100 shadow-sm' : 'bg-slate-50/50 border-slate-100'}`}>
-                        <div className="space-y-1">
-                          <h5 className="font-bold text-slate-800 flex items-center gap-1.5">
-                            <StatusBadge>1단계</StatusBadge>
-                            일반회원 (일반 로그인)
-                          </h5>
-                          <p className="text-[10px] text-slate-400 leading-relaxed">외부 일반 이메일로 가입한 경우 해당되며, 타인의 단축주소 연결 및 조회 기능만 제공됩니다.</p>
-                        </div>
-                        {user.level === 1 && <StatusBadge tone="brand">내 등급</StatusBadge>}
-                      </div>
-
-                      <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${user.level === 2 ? 'bg-brand-50/30 border-brand-100 shadow-sm' : 'bg-slate-50/50 border-slate-100'}`}>
-                        <div className="space-y-1">
-                          <h5 className="font-bold text-slate-800 flex items-center gap-1.5">
-                            <StatusBadge tone="brand">2단계</StatusBadge>
-                            인증사용자 (기관 인증)
-                          </h5>
-                          <p className="text-[10px] text-slate-400 leading-relaxed">공공/교육청 메일로 자동 승급되거나 수동 인증된 사용자로, 단축주소 발행, 수정, 삭제, QR 및 통계를 활용할 수 있습니다.</p>
-                        </div>
-                        {user.level === 2 && <StatusBadge tone="brand">내 등급</StatusBadge>}
-                      </div>
-
-                      <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${user.level === 3 ? 'bg-brand-50/30 border-brand-100 shadow-sm' : 'bg-slate-50/50 border-slate-100'}`}>
-                        <div className="space-y-1">
-                          <h5 className="font-bold text-slate-800 flex items-center gap-1.5">
-                            <StatusBadge tone="violet">3단계</StatusBadge>
-                            고급사용자 (설문·API 연동 권한)
-                          </h5>
-                          <p className="text-[10px] text-slate-400 leading-relaxed">2단계 권한 외에 설문지 생성·관리 및 외부 시스템 연동을 위한 API Key 발급 권한을 제공받습니다.</p>
-                        </div>
-                        {user.level === 3 && <StatusBadge tone="brand">내 등급</StatusBadge>}
-                      </div>
-
-                      <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${user.level === 4 ? 'bg-brand-50/30 border-brand-100 shadow-sm' : 'bg-slate-50/50 border-slate-100'}`}>
-                        <div className="space-y-1">
-                          <h5 className="font-bold text-slate-800 flex items-center gap-1.5">
-                            <StatusBadge tone="danger">4단계</StatusBadge>
-                            최고관리자 (전체 제어)
-                          </h5>
-                          <p className="text-[10px] text-slate-400 leading-relaxed">에듀링크 전체 데이터 및 사용자 가입 레벨 승급 수동 인증, 허용 도메인 관리, 전체 공지사항을 총괄 제어합니다.</p>
-                        </div>
-                        {user.level === 4 && <StatusBadge tone="brand">내 등급</StatusBadge>}
-                      </div>
-                    </div>
-
-                  </div>
-                </div>
-              </div>
-
-              {/* 승급 요청 카드 (1단계, 2단계 사용자만 표시) */}
-              {user.level <= 2 && (
-                <div className="lg:col-span-3 grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* 요청 제출 폼 */}
-                  <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                    <div className="p-6 space-y-5 text-xs">
-                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                        <ShieldAlert className="w-4 h-4 text-amber-500" />
-                        <h4 className="font-bold text-sm text-slate-800">상위 등급 승급 요청</h4>
-                      </div>
-                      <p className="text-slate-500 leading-relaxed">
-                        현재 등급보다 높은 권한이 필요한 경우, 아래 양식을 작성하여 최고관리자에게 승급 요청을 제출하세요.
-                      </p>
-                      <form onSubmit={handleSubmitUpgradeRequest} className="space-y-4">
-                        <div className="space-y-1.5">
-                          <label className="font-bold text-slate-600">요청 등급</label>
-                          <select
-                            required
-                            value={upgradeReqLevel}
-                            onChange={(e) => setUpgradeReqLevel(Number(e.target.value))}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 py-2.5 px-3 outline-none focus:bg-white focus:border-brand-400 transition-colors"
-                          >
-                            <option value={0} disabled>요청할 등급 선택</option>
-                            {user.level < 2 && <option value={2}>2단계: 인증사용자 (링크 생성·관리)</option>}
-                            {user.level < 3 && <option value={3}>3단계: 고급사용자 (설문·API Key 발급)</option>}
-                          </select>
-                        </div>
-                        <div className="space-y-1.5">
-                          <label className="font-bold text-slate-600">요청 사유</label>
-                          <textarea
-                            required
-                            rows={4}
-                            placeholder="승급이 필요한 이유, 소속 기관, 활용 목적 등을 구체적으로 작성해 주세요."
-                            value={upgradeReqReason}
-                            onChange={(e) => setUpgradeReqReason(e.target.value)}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 py-2.5 px-3 outline-none focus:bg-white focus:border-brand-400 transition-colors resize-none leading-relaxed"
-                          />
-                        </div>
-                        <ActionButton tone="warning" type="submit" loading={isSubmittingUpgrade} disabled={!upgradeReqLevel || !upgradeReqReason.trim()} full className="mt-1">
-                          승급 요청 제출
-                        </ActionButton>
-                      </form>
-                    </div>
-                  </div>
-
-                  {/* 내 요청 현황 */}
-                  <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                    <div className="p-6 space-y-4 text-xs">
-                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                        <Info className="w-4 h-4 text-slate-400" />
-                        <h4 className="font-bold text-sm text-slate-800">내 승급 요청 현황</h4>
-                      </div>
-                      {upgradeRequests.length === 0 ? (
-                        <p className="text-slate-400 text-center py-6">제출된 요청이 없습니다.</p>
-                      ) : (
-                        <div className="space-y-3">
-                          {upgradeRequests.map((r) => (
-                            <div key={r.id} className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/50 space-y-2">
-                              <div className="flex items-center justify-between">
-                                <span className="font-bold text-slate-700">{r.requested_level}단계 승급 요청</span>
-                                <StatusBadge tone={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'}>{r.status === 'approved' ? '승인됨' : r.status === 'rejected' ? '거절됨' : '대기 중'}</StatusBadge>
-                              </div>
-                              <p className="text-slate-500 leading-relaxed line-clamp-2">{r.reason}</p>
-                              <p className="text-[10px] text-slate-400">{formatDate(r.created_at)}</p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-            </div>
+            <ProfileTab
+              user={user}
+              name={newProfileName} setName={setNewProfileName}
+              affiliation={newProfileAffiliation} setAffiliation={setNewProfileAffiliation}
+              onSave={handleUpdateProfile} saving={isUpdatingProfile}
+              reqLevel={upgradeReqLevel} setReqLevel={setUpgradeReqLevel}
+              reqReason={upgradeReqReason} setReqReason={setUpgradeReqReason}
+              onRequest={handleSubmitUpgradeRequest} requesting={isSubmittingUpgrade}
+              requests={upgradeRequests}
+            />
           )}
 
           {/* 활용방법 탭 (GuideTab.tsx) */}
@@ -2598,11 +2284,12 @@ export default function Dashboard() {
             <div className="p-6 flex flex-col gap-4 text-xs">
               <div className="flex items-center gap-2 text-brand-700 text-sm font-bold border-b border-slate-100 pb-3">
                 <ShieldCheck className="w-5 h-5 text-emerald-500" />
-                <span>API Key가 성공적으로 생성되었습니다</span>
+                <span>API 키를 발급했습니다</span>
               </div>
-              
+
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                보안상의 사유로 아래의 API Key는 **이 화면을 닫으면 다시 조회할 수 없습니다**. 지금 즉시 복사하여 안전한 곳에 저장해 주시기 바랍니다.
+                이 키는 <strong className="text-slate-700">이 창을 닫으면 다시 볼 수 없습니다</strong>. 지금 복사해 안전한 곳에 넣어 두세요.
+                잃어버리면 목록에서 지우고 새로 발급하면 됩니다.
               </p>
 
               <div className="bg-slate-50 border border-slate-100 p-3.5 rounded-xl flex items-center justify-between font-mono font-bold text-slate-800 break-all select-all">
@@ -2612,11 +2299,23 @@ export default function Dashboard() {
                   </IconAction>
               </div>
 
+              {newKeyScope === 'cli' ? (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold text-slate-600">다음 할 일: 명령에서 쓰도록 키 넣기 (PowerShell)</p>
+                  <CopyBlock text={`setx EDULINK_API_KEY "${generatedKeyResult}"`} />
+                  <p className="text-[10px] text-slate-400">새로 연 터미널부터 적용됩니다. 그다음 <span className="font-mono">node edulink.mjs whoami</span> 로 확인하세요.</p>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  다른 프로그램에서 <span className="font-mono">x-api-key</span> 헤더에 이 키를 넣어 <span className="font-mono">POST /api/v1/shorten</span> 을 부르면 됩니다. 자세한 예시는 개발자 도구의 '단축주소 API'에 있습니다.
+                </p>
+              )}
+
               <ActionButton tone="primary" onClick={() => {
                   setShowKeyResultModal(false);
                   setGeneratedKeyResult(null);
                 }} full>
-                키 복사 완료 및 창 닫기
+                복사했습니다, 창 닫기
               </ActionButton>
             </div>
           </div>
