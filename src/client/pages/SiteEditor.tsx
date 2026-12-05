@@ -9,7 +9,7 @@ import { Button, Chip, Input, Tooltip } from '@heroui/react';
 import {
   ChevronLeft, Plus, Trash2, Edit3, Check, X, Home, FileText, MonitorPlay,
   Heading, Image as ImageIcon, Link as LinkIcon, Minus, ArrowUp, ArrowDown,
-  Palette, Rocket, ExternalLink, Copy, Loader2, Monitor, Smartphone, CornerDownRight, RefreshCw, Code, Paperclip,
+  Palette, Rocket, ExternalLink, Copy, Loader2, Monitor, Smartphone, CornerDownRight, RefreshCw, Code, Paperclip, HelpCircle,
 } from 'lucide-react';
 
 // 파일 블록: 파일당 10MB, 페이지당 1개 (서버 routes/sites.ts FILE_* 와 맞출 것)
@@ -396,8 +396,8 @@ export default function SiteEditor() {
         <input className="font-bold text-slate-800 text-sm bg-transparent border border-transparent hover:border-slate-200 focus:border-blue-400 rounded px-2 py-1 focus:outline-none max-w-[220px]"
           value={titleDraft} onChange={(e) => setTitleDraft(e.target.value)} onBlur={commitTitle}
           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
-        <SaveIndicator state={saveState} at={savedAt} />
         <div className="flex-1" />
+        <SaveIndicator state={saveState} at={savedAt} />
         <Tooltip content="클릭하면 공개용 주소를 복사합니다" delay={200}>
           <button className="text-xs text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-blue-600 border border-slate-200 rounded-lg px-2.5 py-1.5 inline-flex items-center gap-1.5 transition-colors font-mono" onClick={copyPublicLink}>
             /{publicSlug} <Copy className="w-3 h-3 text-slate-400" />
@@ -659,6 +659,7 @@ function SectionCard({ sec, idx, total, onSave, onUpload, onUploadFile, onDuplic
     <div className="border border-slate-200/80 hover:border-slate-300 shadow-sm hover:shadow rounded-xl p-4 bg-white transition-all">
       <div className="flex items-center gap-2 mb-3">
         <Chip size="sm" variant="flat" color={sec.type === 'youtube' ? 'danger' : 'default'} className="font-bold">{SEC_LABEL[sec.type] || sec.type}</Chip>
+        {sec.type === 'text' && <TextHelpButton />}
         <div className="flex-1" />
         <IconBtn disabled={idx === 0} onClick={() => onMove(-1)} title="위로 이동"><ArrowUp className="w-4 h-4" /></IconBtn>
         <IconBtn disabled={idx === total - 1} onClick={() => onMove(1)} title="아래로 이동"><ArrowDown className="w-4 h-4" /></IconBtn>
@@ -766,6 +767,67 @@ function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem
   return null;
 }
 
+// 본문 블록 쓰는 법 (서버 siteRender.ts renderMarkdown 이 지원하는 것과 맞출 것)
+const TEXT_HELP_ROWS: Array<{ write: string; result: React.ReactNode }> = [
+  { write: '# 큰 소제목', result: <span className="text-lg font-extrabold">큰 소제목</span> },
+  { write: '## 중간 소제목', result: <span className="text-base font-bold">중간 소제목</span> },
+  { write: '### 작은 소제목', result: <span className="text-sm font-bold">작은 소제목</span> },
+  { write: '**굵게**', result: <strong>굵게</strong> },
+  { write: '*기울임*', result: <em>기울임</em> },
+  { write: '[학교 누리집](https://...)', result: <span className="text-blue-600 underline">학교 누리집</span> },
+  { write: '- 항목', result: <span>• 항목</span> },
+  { write: '1. 첫째', result: <span>1. 첫째</span> },
+  { write: '> 인용할 글', result: <span className="border-l-2 border-blue-400 pl-2 text-slate-500">인용할 글</span> },
+];
+
+function TextHelpButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Tooltip content="본문 쓰는 법" delay={200}>
+        <button type="button" onClick={() => setOpen(true)} aria-label="본문 쓰는 법"
+          className="p-0.5 rounded-full text-slate-400 hover:text-blue-500 hover:bg-blue-50 transition-colors">
+          <HelpCircle className="w-4 h-4" />
+        </button>
+      </Tooltip>
+      {open && (
+        <Backdrop onClose={() => setOpen(false)}>
+          <div className="flex items-center mb-3">
+            <h3 className="font-bold text-slate-800">본문 쓰는 법</h3>
+            <div className="flex-1" />
+            <button type="button" onClick={() => setOpen(false)} aria-label="닫기" className="p-1 rounded text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
+          </div>
+          <p className="text-xs text-slate-500 mb-3">아래처럼 기호를 붙여 쓰면 게시한 페이지에서 모양이 바뀝니다.</p>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[11px] text-slate-400 text-left">
+                <th className="font-semibold pb-1.5 w-1/2">이렇게 쓰면</th>
+                <th className="font-semibold pb-1.5">이렇게 보입니다</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TEXT_HELP_ROWS.map(r => (
+                <tr key={r.write} className="border-t border-slate-100">
+                  <td className="py-1.5 pr-2"><code className="text-xs font-sans bg-slate-100 text-slate-700 rounded px-1.5 py-0.5 whitespace-nowrap">{r.write}</code></td>
+                  <td className="py-1.5 text-slate-700">{r.result}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <ul className="mt-3 space-y-1 text-[12px] text-slate-500 list-disc pl-4">
+            <li>줄을 바꾸면 새 문단이 됩니다. 목록은 빈 줄을 넣으면 끝납니다.</li>
+            <li>https:// 로 시작하는 주소는 그대로 적어도 눌러서 열리는 링크가 됩니다.</li>
+            <li># 다음에는 띄어쓰기를 넣습니다. 붙여 쓰면(#공지) 글자 그대로 보입니다.</li>
+          </ul>
+          <div className="flex justify-end mt-4">
+            <Button size="sm" color="primary" onClick={() => setOpen(false)}>확인</Button>
+          </div>
+        </Backdrop>
+      )}
+    </>
+  );
+}
+
 function TextBody({ value, onSave }: { value: string; onSave: (t: string) => void }) {
   const [text, setText] = useState(value);
   const timer = useRef<any>(null);
@@ -777,7 +839,7 @@ function TextBody({ value, onSave }: { value: string; onSave: (t: string) => voi
   };
   return (
     <textarea className="w-full min-h-[110px] text-sm border border-slate-200 bg-slate-50/20 hover:bg-slate-50/50 focus:bg-white rounded-lg p-2.5 transition-all focus:outline-none focus:border-blue-400 resize-y font-mono"
-      placeholder="마크다운: **굵게**, *기울임*, [링크](https://...), - 목록, > 인용"
+      placeholder="# 소제목, **굵게**, *기울임*, [링크](https://...), - 목록, 1. 번호 목록, > 인용 (위 ? 단추에 쓰는 법)"
       value={text} onChange={(e) => onChange(e.target.value)} onBlur={() => { if (timer.current) clearTimeout(timer.current); if (text !== value) onSave(text); }} />
   );
 }

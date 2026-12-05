@@ -33,41 +33,71 @@ function sanitizeEmbed(html: string): string {
 }
 
 // 제한 마크다운 → 안전한 HTML. 입력은 먼저 전부 escape 후 화이트리스트 변환만 적용.
-function renderMarkdown(src: string): string {
+// 지원: # ## ### 제목, **굵게**, *기울임*/_기울임_, [이름](주소), - 목록, 1. 번호 목록, > 인용.
+// 링크 주소·그냥 적은 주소는 강조 변환 전에 자리표시로 빼 두어 주소 속 _ * 가 깨지지 않게 한다.
+const MD_TOKEN = (i: number) => `\u0000${i}\u0000`;
+const MD_TOKEN_RE = /\u0000(\d+)\u0000/g;
+const MD_RAW_URL_RE = /https?:\/\/[^\s<)"]+/gi;
+
+function mdEmphasis(t: string): string {
+    // 굵게 **x**
+    t = t.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    // 기울임 *x*
+    t = t.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    // 기울임 _x_ — 낱말 안의 밑줄(snake_case)은 그대로 둔다
+    t = t.replace(/(^|[^\p{L}\p{N}_])_([^_\n]+)_(?=$|[^\p{L}\p{N}_])/gu, '$1<em>$2</em>');
+    return t;
+}
+
+function mdInline(raw: string): string {
+    const saved: string[] = [];
+    const keep = (html: string) => { saved.push(html); return MD_TOKEN(saved.length - 1); };
+    let t = escapeHtml(raw);
+    // 링크 [label](http..) — 이름 안의 굵게·기울임은 허용, 주소는 그대로
+    t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, url) => {
+        const href = safeHref(unescapeHtml(url));
+        if (!href) return label;
+        return keep(`<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer nofollow">${mdEmphasis(label)}</a>`);
+    });
+    // 그냥 적은 주소 — 글자 그대로 두었다가 linkifyRawUrls 가 링크로 바꾼다
+    t = t.replace(MD_RAW_URL_RE, (u) => keep(u));
+    t = mdEmphasis(t);
+    return t.replace(MD_TOKEN_RE, (_m, i) => saved[Number(i)] ?? '');
+}
+
+export function renderMarkdown(src: string): string {
     const lines = String(src).replace(/\r\n/g, '\n').split('\n');
     const out: string[] = [];
-    let inList = false;
-    const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
-
-    const inline = (raw: string): string => {
-        let t = escapeHtml(raw);
-        // 링크 [label](http..)
-        t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => {
-            const href = safeHref(url);
-            if (!href) return label;
-            return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer nofollow">${label}</a>`;
-        });
-        // 굵게 **x**
-        t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-        // 기울임 *x* 또는 _x_
-        t = t.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-        t = t.replace(/_([^_\n]+)_/g, '<em>$1</em>');
-        return t;
-    };
+    let list: 'ul' | 'ol' | null = null;
+    const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
 
     for (const line of lines) {
         const trimmed = line.trimEnd();
-        if (/^\s*-\s+/.test(trimmed)) {
-            if (!inList) { out.push('<ul>'); inList = true; }
-            out.push(`<li>${inline(trimmed.replace(/^\s*-\s+/, ''))}</li>`);
+        let m: RegExpMatchArray | null;
+        if ((m = trimmed.match(/^\s*(#{1,3})\s+(.+)$/))) {
+            // # → h2 (페이지 제목이 h1), ## → h3, ### → h4
+            closeList();
+            const n = m[1].length;
+            out.push(`<h${n + 1} class="md-h${n}">${mdInline(m[2].replace(/\s+#+\s*$/, ''))}</h${n + 1}>`);
+        } else if ((m = trimmed.match(/^\s*[-*+]\s+(.*)$/))) {
+            if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; }
+            out.push(`<li>${mdInline(m[1])}</li>`);
+        } else if ((m = trimmed.match(/^\s*(\d{1,4})[.)]\s+(.*)$/))) {
+            if (list !== 'ol') {
+                closeList();
+                const start = Number(m[1]);
+                out.push(start !== 1 ? `<ol start="${start}">` : '<ol>');
+                list = 'ol';
+            }
+            out.push(`<li>${mdInline(m[2])}</li>`);
         } else if (/^\s*>\s?/.test(trimmed)) {
             closeList();
-            out.push(`<blockquote>${inline(trimmed.replace(/^\s*>\s?/, ''))}</blockquote>`);
+            out.push(`<blockquote>${mdInline(trimmed.replace(/^\s*>\s?/, ''))}</blockquote>`);
         } else if (trimmed.trim() === '') {
             closeList();
         } else {
             closeList();
-            out.push(`<p>${inline(trimmed)}</p>`);
+            out.push(`<p>${mdInline(trimmed)}</p>`);
         }
     }
     closeList();
@@ -83,7 +113,7 @@ function unescapeHtml(s: string): string {
         .replace(/&#39;/g, "'");
 }
 
-function linkifyRawUrls(html: string): string {
+export function linkifyRawUrls(html: string): string {
     const parts = html.split(/(<\/?[a-zA-Z0-9]+[^>]*>)/g);
     for (let i = 0; i < parts.length; i++) {
         if (i % 2 === 0) {
@@ -352,6 +382,11 @@ ${t.googleFontLink}
   .sec-text a { color:var(--c-primary); }
   .sec-text blockquote { margin:0 0 12px; padding:8px 16px; border-left:3px solid var(--c-primary); color:var(--c-muted); background:#fff; }
   .sec-text ul { margin:0 0 12px; padding-left:22px; }
+  .sec-text ol { margin:0 0 12px; padding-left:24px; }
+  .sec-text li { margin:2px 0; }
+  .sec-text .md-h1 { font-size:1.5rem; font-weight:800; margin:18px 0 10px; }
+  .sec-text .md-h2 { font-size:1.25rem; font-weight:700; margin:16px 0 8px; }
+  .sec-text .md-h3 { font-size:1.05rem; font-weight:700; margin:14px 0 6px; }
   .sec-heading h2 { font-size:1.9rem; font-weight:800; margin:10px 0; letter-spacing:-.01em; }
   .sec-heading h3 { font-size:1.2rem; font-weight:700; margin:6px 0; color:var(--c-muted); }
   .sec-heading-bg { background:var(--c-primary); border-radius:12px; padding:14px 20px; }
