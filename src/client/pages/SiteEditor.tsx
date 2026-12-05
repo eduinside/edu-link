@@ -6,7 +6,8 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo, memo } from 'react';
 import { renderPage, renderSectionHtml, PREVIEW_SECTIONS_ID } from '../../shared/siteTemplate';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Button, Chip, Input, Tooltip } from '@heroui/react';
+import { Button, Chip, Input } from '@heroui/react';
+import { Tooltip } from '../components/dash-ui';
 import {
   ChevronLeft, Plus, Trash2, Edit3, Check, X, Home, FileText, MonitorPlay,
   Heading, Image as ImageIcon, Link as LinkIcon, Minus, ArrowUp, ArrowDown,

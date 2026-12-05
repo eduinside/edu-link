@@ -1,5 +1,5 @@
 // src/client/pages/Dashboard.tsx
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, memo } from 'react';
 import { CliGuideCard } from './CliGuideCard';
 import { 
   Button, 
@@ -7,8 +7,15 @@ import {
   CardContent, 
   Chip,
   Input,
-  Tooltip
 } from '@heroui/react';
+import {
+  Tooltip, SummaryCard, SummaryGrid, SectionCard, EmptyState, DataTable, TD, SlugCell, TitleCell, ActionsCell,
+  IconAction, StatusBadge, ActionButton, SideDrawer, SlugLine, InfoBox, InfoRow, InfoLink, DrawerSection,
+  ManageSection, Spinner, StatsBarChart, QrDrawer, ConfirmModal,
+} from '../components/dash-ui';
+import DashboardHome from './DashboardHome';
+// 지난번 등급 힌트(LEVEL_HINT_KEY, 숫자 하나)는 /auth/me 를 기다리지 않고 목록을 미리 받기 시작하는 데만 쓴다.
+import { getJson, invalidateJson, LEVEL_HINT_KEY } from '../components/api-cache';
 import { 
   Link2, 
   Plus, 
@@ -41,6 +48,7 @@ import {
   ChevronUp,
   LogIn,
   Menu,
+  Home,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import SurveyTab from './SurveyTab';
@@ -136,10 +144,10 @@ export default function Dashboard() {
   const [links, setLinks] = useState<LinkItem[]>([]);
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const TAB_KEYS = ['links', 'surveys', 'pages', 'html', 'apikeys', 'profile', 'guide', 'notices', 'admin'] as const;
+  const TAB_KEYS = ['home', 'links', 'surveys', 'pages', 'html', 'apikeys', 'profile', 'guide', 'notices', 'admin'] as const;
   const { tab: urlTab } = useParams();
-  const initialTab = (TAB_KEYS as readonly string[]).includes(urlTab || '') ? (urlTab as any) : 'links';
-  const [activeTab, setActiveTab] = useState<'links' | 'surveys' | 'pages' | 'html' | 'apikeys' | 'profile' | 'guide' | 'notices' | 'admin'>(initialTab);
+  const initialTab = (TAB_KEYS as readonly string[]).includes(urlTab || '') ? (urlTab as any) : 'home';
+  const [activeTab, setActiveTab] = useState<'home' | 'links' | 'surveys' | 'pages' | 'html' | 'apikeys' | 'profile' | 'guide' | 'notices' | 'admin'>(initialTab);
   // URL(/dashboard/:tab) ↔ activeTab 동기화
   useEffect(() => {
     if (urlTab && (TAB_KEYS as readonly string[]).includes(urlTab) && urlTab !== activeTab) setActiveTab(urlTab as any);
@@ -173,6 +181,8 @@ export default function Dashboard() {
 
   // QR 모달
   const [qrModalLink, setQrModalLink] = useState<LinkItem | null>(null);
+  const [confirmDelLink, setConfirmDelLink] = useState<LinkItem | null>(null);
+  const [deletingLink, setDeletingLink] = useState(false);
 
   // 통계 드로어
   const [statsDrawerLink, setStatsDrawerLink] = useState<LinkItem | null>(null);
@@ -325,21 +335,19 @@ export default function Dashboard() {
   // 최고관리자 전용 데이터 로드
   const fetchAdminData = async () => {
     try {
+      invalidateJson('/api/notices'); // 공지를 고친 뒤 홈·공지 탭이 옛 목록을 보이지 않게
+      // 네 요청을 한꺼번에 보낸다 (차례로 기다리면 요청 1회 ≈ 230ms × 4)
       const headers = getHeaders();
-      const resD = await fetch('/api/admin/domains', { headers });
-      const dataD = await resD.json();
+      const j = (url: string, h?: Record<string, string>) => fetch(url, h ? { headers: h } : undefined).then((r) => r.json());
+      const [dataD, dataN, dataU, dataS] = await Promise.all([
+        j('/api/admin/domains', headers),
+        j('/api/notices'),
+        j('/api/admin/users', headers),
+        j('/api/admin/stats', headers),
+      ]);
       if (dataD.success) setAdminDomains(dataD.domains);
-
-      const resN = await fetch('/api/notices');
-      const dataN = await resN.json();
       if (dataN.success) setAdminNotices(dataN.notices);
-      
-      const resU = await fetch('/api/admin/users', { headers });
-      const dataU = await resU.json();
       if (dataU.success) setAdminUsers(dataU.users);
-
-      const resS = await fetch('/api/admin/stats', { headers });
-      const dataS = await resS.json();
       if (dataS.success) setAdminStats(dataS.stats);
     } catch (e) {
       console.error('관리자 데이터 로드 실패', e);
@@ -347,19 +355,20 @@ export default function Dashboard() {
   };
 
   // 사용자 정보 조회
-  const fetchUser = async () => {
+  // maxAge: 처음 열 때는 main.tsx 가 미리 띄운 요청을 이어받는다 (components/api-cache warmDashboard)
+  const fetchUser = async (maxAge = 0) => {
     try {
-      const res = await fetch('/api/auth/me', { headers: getHeaders() });
-      const data = await res.json();
+      const data = await getJson('/api/auth/me', getHeaders(), { maxAge });
       if (data.success) {
         setUser(data.user);
+        try { localStorage.setItem(LEVEL_HINT_KEY, String(data.user.level)); } catch { /* 무시 */ }
         setNewProfileName(data.user.name);
         setNewProfileAffiliation(data.user.affiliation || '');
         
         // 모의권한 및 등급 수준에 맞추어 활성 탭 자동 조율
-        if (data.user.level < 2) {
-          // 1단계 일반회원은 단축주소 생성이 불가하므로 개인정보관리 탭을 보여줍니다.
-          setActiveTab('profile');
+        if (data.user.level < 2 && !['home', 'profile', 'guide', 'notices'].includes(activeTab)) {
+          // 1단계 일반회원은 쓸 수 있는 기능이 없어 홈(등급 안내)으로 보낸다.
+          setActiveTab('home');
         } else if (data.user.level < 3 && (activeTab === 'apikeys' || activeTab === 'surveys' || activeTab === 'pages' || activeTab === 'html')) {
           setActiveTab('links');
         } else if (data.user.level < 4 && activeTab === 'admin') {
@@ -374,10 +383,9 @@ export default function Dashboard() {
   };
 
   // 내 단축 링크 목록 조회
-  const fetchLinks = async () => {
+  const fetchLinks = async (maxAge = 0) => {
     try {
-      const res = await fetch('/api/links', { headers: getHeaders() });
-      const data = await res.json();
+      const data = await getJson('/api/links', getHeaders(), { maxAge });
       if (data.success) {
         setLinks(data.links);
       }
@@ -387,10 +395,9 @@ export default function Dashboard() {
   };
 
   // 내 API Keys 조회
-  const fetchApiKeys = async () => {
+  const fetchApiKeys = async (maxAge = 0) => {
     try {
-      const res = await fetch('/api/keys', { headers: getHeaders() });
-      const data = await res.json();
+      const data = await getJson('/api/keys', getHeaders(), { maxAge });
       if (data.success) {
         setApiKeys(data.keys);
       }
@@ -402,8 +409,7 @@ export default function Dashboard() {
   // 공지사항 조회
   const fetchNotices = async () => {
     try {
-      const res = await fetch('/api/notices');
-      const data = await res.json();
+      const data = await getJson('/api/notices', undefined, { maxAge: 30_000 });
       if (data.success) {
         setDashboardNotices(data.notices);
       }
@@ -535,9 +541,15 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    fetchUser();
-    fetchLinks();
-    fetchApiKeys();
+    fetchUser(5_000);
+    fetchLinks(5_000);
+    fetchApiKeys(5_000);
+    // 홈·탭이 쓸 목록을 /auth/me 와 동시에 받기 시작한다 (요청 1회 ≈ 230ms 라 직렬로 기다리지 않게)
+    const h = getHeaders();
+    getJson('/api/notices', undefined, { maxAge: 30_000 }).catch(() => {});
+    if (Number(localStorage.getItem(LEVEL_HINT_KEY)) >= 3) {
+      ['/api/surveys', '/api/sites', '/api/html-shares'].forEach((u) => getJson(u, h, { maxAge: 15_000 }).catch(() => {}));
+    }
   }, []);
 
   useEffect(() => {
@@ -548,6 +560,7 @@ export default function Dashboard() {
     if (activeTab === 'profile' && user && user.level <= 2) {
       fetchUpgradeRequests();
     }
+    if (activeTab === 'notices') fetchNotices();
   }, [activeTab, user]);
 
   const handleCreateLink = async (e: React.FormEvent) => {
@@ -656,8 +669,7 @@ export default function Dashboard() {
   };
 
   const handleDeleteLink = async (id: number) => {
-    if (!confirm('정말 이 단축 링크를 삭제하시겠습니까? 삭제 즉시 연결이 영구 중단됩니다.')) return;
-
+    setDeletingLink(true);
     try {
       const res = await fetch(`/api/links/${id}`, {
         method: 'DELETE',
@@ -665,13 +677,17 @@ export default function Dashboard() {
       });
       const data = await res.json();
       if (data.success) {
-        setSuccessMsg('단축 링크가 완전히 삭제되었습니다.');
+        setSuccessMsg('단축주소를 삭제했습니다.');
+        setStatsDrawerLink((prev) => (prev && prev.id === id ? null : prev));
         fetchLinks();
       } else {
-        alert(data.error || '삭제 실패');
+        setError(data.error || '삭제하지 못했습니다.');
       }
     } catch {
-      alert('서버 연결 실패');
+      setError('서버 연결 실패');
+    } finally {
+      setDeletingLink(false);
+      setConfirmDelLink(null);
     }
   };
 
@@ -903,8 +919,7 @@ export default function Dashboard() {
     setStatsData(null);
     setIsLoadingStats(true);
     try {
-      const res = await fetch(`/api/links/${link.id}/stats`, { headers: getHeaders() });
-      const data = await res.json();
+      const data = await getJson(`/api/links/${link.id}/stats`, getHeaders(), { maxAge: 60_000 });
       if (data.success) {
         setStatsData({ daily_clicks: data.daily_clicks });
       }
@@ -956,7 +971,8 @@ export default function Dashboard() {
   // 앱마다 링크별 제목을 따로 넣는 경우 칩이 지나치게 늘어나므로, 그때는 검색으로만 좁힌다.
   const showApiTitleChips = apiTitleGroups.length > 1 && apiTitleGroups.length <= 12;
 
-  const filteredLinks = links.filter(link => {
+  // 목록 거르기는 링크·필터가 바뀔 때만 다시 한다 (입력 칸 한 글자마다 표 전체를 다시 그리지 않게)
+  const filteredLinks = useMemo(() => links.filter(link => {
     if (linkSourceFilter !== 'api') return link.created_by !== 'api';
     if (link.created_by !== 'api') return false;
 
@@ -972,7 +988,20 @@ export default function Dashboard() {
       if (!haystack.includes(q)) return false;
     }
     return true;
-  });
+  }), [links, linkSourceFilter, apiTitleFilter, apiSearch]);
+
+  // 표 버튼 동작: 늘 같은 객체를 넘겨 LinksTable(memo)이 다시 그려지지 않게 하고, 실제 동작은 최신 함수를 부른다
+  const linkActionsRef = useRef<LinkActions>(null as unknown as LinkActions);
+  linkActionsRef.current = {
+    copy: copyToClipboard, qr: (l) => setQrModalLink(l), stats: openStats, edit: startEdit, del: (l) => setConfirmDelLink(l),
+  };
+  const linkActions = useMemo<LinkActions>(() => ({
+    copy: (id, slug) => linkActionsRef.current.copy(id, slug),
+    qr: (l) => linkActionsRef.current.qr(l),
+    stats: (l) => linkActionsRef.current.stats(l),
+    edit: (l) => linkActionsRef.current.edit(l),
+    del: (l) => linkActionsRef.current.del(l),
+  }), []);
 
   return (
     <div className="h-screen bg-paper flex overflow-hidden">
@@ -1001,7 +1030,8 @@ export default function Dashboard() {
         {/* 1차 네비게이션 */}
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2">
           {[
-            { key: 'links', label: '단축주소 관리', Icon: LayoutDashboard, show: !!user && user.level >= 2, danger: false, onClick: () => setActiveTab('links') },
+            { key: 'home', label: '홈', Icon: Home, show: true, danger: false, onClick: () => setActiveTab('home') },
+            { key: 'links', label: '단축주소 관리', Icon: Link2, show: !!user && user.level >= 2, danger: false, onClick: () => setActiveTab('links') },
             { key: 'surveys', label: '설문 관리', Icon: FileText, show: !!user && user.level >= 3, danger: false, onClick: () => setActiveTab('surveys') },
             { key: 'pages', label: '페이지 관리', Icon: LayoutTemplate, show: !!user && user.level >= 3, danger: false, onClick: () => setActiveTab('pages') },
             { key: 'html', label: 'HTML 공유', Icon: FileCode2, show: !!user && user.level >= 3, danger: false, onClick: () => setActiveTab('html') },
@@ -1064,6 +1094,7 @@ export default function Dashboard() {
           </button>
 
           <h1 className="text-base font-semibold text-slate-900">
+            {activeTab === 'home' && '대시보드 홈'}
             {activeTab === 'links' && '단축주소 관리'}
             {activeTab === 'surveys' && '설문 관리'}
             {activeTab === 'pages' && '페이지 관리'}
@@ -1140,6 +1171,8 @@ export default function Dashboard() {
 
             <button
               onClick={async () => {
+                invalidateJson();
+                try { localStorage.removeItem(LEVEL_HINT_KEY); } catch { /* 무시 */ }
                 try {
                   await fetch('/api/auth/logout', { method: 'POST' });
                   navigate('/');
@@ -1159,424 +1192,170 @@ export default function Dashboard() {
 
         {/* 3. 본문 영역 스크롤뷰 */}
         <div className="flex-1 overflow-y-auto p-8 max-w-7xl w-full mx-auto space-y-8">
+          {activeTab === 'home' && (
+            <DashboardHome
+              user={user}
+              links={links}
+              apiKeys={apiKeys}
+              getHeaders={getHeaders}
+              goTab={(t) => {
+                if (t === 'notices') fetchNotices();
+                if (t === 'profile' && user) { setNewProfileName(user.name); setNewProfileAffiliation(user.affiliation || ''); }
+                setActiveTab(t);
+              }}
+            />
+          )}
+
           {activeTab === 'links' && (
             <>
               {user && user.level < 2 && (
-                <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-start gap-3 mb-6 animate-fade-in">
-                  <ShieldAlert className="w-5 h-5 flex-shrink-0 text-amber-600 mt-0.5" />
+                <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
+                  <ShieldAlert className="mt-0.5 size-5 shrink-0 text-amber-600" />
                   <div>
-                    <h4 className="font-bold">단축주소 생성 권한이 제한되어 있습니다.</h4>
-                    <p className="text-[11px] text-slate-500 leading-relaxed mt-1">
-                      현재 회원님의 등급은 <strong>일반회원(1단계)</strong>입니다. 단축주소 생성은 <strong>(2)단계 인증사용자</strong> 이상만 가능합니다.<br />
-                      화이트리스트 도메인(korea.kr, dge.go.kr 등) 메일로 다시 로그인하시거나, 최고관리자에게 수동 인증 승급 요청을 진행해 주시기 바랍니다.
+                    <h4 className="font-bold">단축주소를 만들 수 없는 등급입니다.</h4>
+                    <p className="mt-1 leading-relaxed text-slate-600">
+                      지금 등급은 <strong>일반회원(1단계)</strong>입니다. 단축주소는 <strong>인증사용자(2단계)</strong>부터 만들 수 있습니다.<br />
+                      허용 도메인(korea.kr, dge.go.kr 등) 메일로 다시 로그인하거나, 최고관리자에게 등급 올리기를 요청해 주세요.
                     </p>
                   </div>
                 </div>
               )}
 
-              {/* 통계 카드 — 가로 3열 */}
-              <div className="grid grid-cols-3 gap-4">
-                <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                  <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
-                    <div className="bg-blue-50 p-2.5 rounded-xl text-blue-600">
-                      <Link2 className="w-5 h-5" />
-                    </div>
-                    <h3 className="text-2xl font-extrabold text-slate-800 font-display">{links.length}개</h3>
-                    <p className="text-[11px] text-slate-400 font-bold">생성된 단축주소</p>
-                  </CardContent>
-                </Card>
+              <SummaryGrid>
+                <SummaryCard icon={<Link2 />} tone="blue" value={`${links.length}개`} label="만든 단축주소" />
+                <SummaryCard icon={<BarChart3 />} tone="emerald" value={`${totalClicks}회`} label="누적 접속 수" />
+                <SummaryCard icon={<Globe />} tone="purple" value={`${links.filter((l) => l.is_active === 1).length}개`} label="연결 중" />
+              </SummaryGrid>
 
-                <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                  <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
-                    <div className="bg-emerald-50 p-2.5 rounded-xl text-emerald-600">
-                      <BarChart3 className="w-5 h-5" />
-                    </div>
-                    <h3 className="text-2xl font-extrabold text-slate-800 font-display">{totalClicks}회</h3>
-                    <p className="text-[11px] text-slate-400 font-bold">누적 접속(클릭) 수</p>
-                  </CardContent>
-                </Card>
+              <SectionCard icon={<Plus />} title="새 단축주소 만들기" hint="주소를 넣고 만들기를 누르면 오른쪽 패널에서 제목·사용자 슬러그·종료일·비밀번호를 정할 수 있습니다.">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newUrl) return;
+                    if (user && user.level < 2) { setError('단축주소를 만들 권한이 없습니다.'); return; }
+                    setIsCreateDrawerOpen(true);
+                  }}
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]"
+                >
+                  <Input
+                    type="url"
+                    required
+                    placeholder="줄일 원본 주소(URL) (https://...)"
+                    value={newUrl}
+                    onChange={(e) => handleNewUrlChange(e.target.value)}
+                    className="w-full"
+                    disabled={!!user && user.level < 2}
+                  />
+                  <Tooltip content={user && user.level < 2 ? '인증사용자(Lv.2)부터 만들 수 있습니다' : '오른쪽에 자세한 설정 패널이 열립니다'}>
+                    <ActionButton type="submit" tone="primary" icon={<Plus />} disabled={!!user && user.level < 2}>만들기</ActionButton>
+                  </Tooltip>
+                </form>
+              </SectionCard>
 
-                <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                  <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
-                    <div className="bg-purple-50 p-2.5 rounded-xl text-purple-600">
-                      <Globe className="w-5 h-5" />
-                    </div>
-                    <h3 className="text-2xl font-extrabold text-slate-800 font-display">
-                      {links.length > 0 ? Math.round((links.filter(l => l.is_active === 1).length / links.length) * 100) : 0}%
-                    </h3>
-                    <p className="text-[11px] text-slate-400 font-bold">활성 링크 비율</p>
-                  </CardContent>
-                </Card>
-              </div>
-
-              {/* 링크 입력바 및 링크 목록 */}
-              <div className="space-y-6">
-                  
-                  {/* 간이 주소 입력바 */}
-                  <Card className="bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden">
-                    <CardContent className="p-4 sm:p-5">
-                      <form 
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          if (!newUrl) return;
-                          if (user && user.level < 2) {
-                            setError('단축주소 생성 권한이 없습니다.');
-                            return;
-                          }
-                          // 상세 설정을 위해 우측 생성 드로어 오픈
-                          setIsCreateDrawerOpen(true);
-                        }} 
-                        className="flex items-center gap-3 w-full"
-                      >
-                        <div className="flex-1">
-                          <Input
-                            size="md"
-                            type="url"
-                            required
-                            placeholder="단축할 원본 주소(URL)를 입력하세요 (https://...)"
-                            value={newUrl}
-                            onChange={(e) => handleNewUrlChange(e.target.value)}
-                            className="w-full font-medium"
-                            disabled={user && user.level < 2}
-                          />
-                        </div>
-                        <Tooltip content={user && user.level < 2 ? '인증사용자(Lv.2) 이상만 생성 가능' : '상세 설정 드로어가 열립니다'} delay={200}>
-                          <Button
-                            type="submit"
-                            color={user && user.level < 2 ? 'default' : 'primary'}
-                            className="rounded-xl font-bold px-6 h-10 flex-shrink-0 shadow-md shadow-primary/10"
-                            disabled={user && user.level < 2}
-                          >
-                            단축주소 생성
-                          </Button>
-                        </Tooltip>
-                      </form>
-                    </CardContent>
-                  </Card>
-
-                  {/* 단축 링크 목록 — 테이블 */}
-                  <div className="space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <h4 className="font-bold text-sm text-slate-800">단축 링크 목록</h4>
-                      <div className="flex gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200/40">
-                        <Tooltip content="대시보드에서 직접 생성한 단축주소" delay={200}>
+              <SectionCard
+                icon={<Link2 />}
+                title="단축주소 목록"
+                count={filteredLinks.length}
+                bodyClassName=""
+                right={
+                  <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+                    {([
+                      { key: 'web', label: '일반 링크', Icon: Link2, tip: '대시보드에서 직접 만든 단축주소', n: links.filter((l) => l.created_by !== 'api').length },
+                      { key: 'api', label: 'API로 만든 링크', Icon: Terminal, tip: 'API 키로 외부 앱이 만든 단축주소', n: links.filter((l) => l.created_by === 'api').length },
+                    ] as const).map((f) => (
+                      <Tooltip key={f.key} content={f.tip}>
                         <button
                           type="button"
-                          onClick={() => { setLinkSourceFilter('web'); setApiTitleFilter(null); setApiSearch(''); }}
-                          className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                            linkSourceFilter === 'web'
-                              ? 'bg-white text-brand-600 shadow-sm'
-                              : 'text-slate-500 hover:text-slate-800'
+                          onClick={() => {
+                            setLinkSourceFilter(f.key);
+                            if (f.key === 'web') { setApiTitleFilter(null); setApiSearch(''); }
+                          }}
+                          className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                            linkSourceFilter === f.key ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
                           }`}
                         >
-                          <Link2 className="w-3 h-3" />
-                          일반 링크
-                          <span className={`ml-1 text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
-                            linkSourceFilter === 'web'
-                              ? 'bg-brand-50 text-brand-600'
-                              : 'bg-slate-200 text-slate-500'
-                          }`}>
-                            {links.filter(l => l.created_by !== 'api').length}
-                          </span>
+                          <f.Icon className="size-3.5" />
+                          {f.label}
+                          <span className={`rounded-full px-1.5 text-[11px] font-bold ${linkSourceFilter === f.key ? 'bg-brand-50 text-brand-600' : 'bg-slate-200 text-slate-500'}`}>{f.n}</span>
                         </button>
-                        </Tooltip>
-                        <Tooltip content="API Key로 외부에서 생성한 단축주소" delay={200}>
-                        <button
-                          type="button"
-                          onClick={() => setLinkSourceFilter('api')}
-                          className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                            linkSourceFilter === 'api'
-                              ? 'bg-white text-brand-600 shadow-sm'
-                              : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          <Terminal className="w-3 h-3" />
-                          API 생성 링크
-                          <span className={`ml-1 text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
-                            linkSourceFilter === 'api'
-                              ? 'bg-brand-50 text-brand-600'
-                              : 'bg-slate-200 text-slate-500'
-                          }`}>
-                            {links.filter(l => l.created_by === 'api').length}
-                          </span>
-                        </button>
-                        </Tooltip>
-                      </div>
-                    </div>
-
-                    {/* 앱별 필터 — API 생성 링크 탭에서만 노출. title을 앱 식별자로 사용한다. */}
-                    {linkSourceFilter === 'api' && apiLinks.length > 0 && (
-                      <div className="flex flex-col gap-2">
-                        {showApiTitleChips && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="mr-0.5 text-[10px] font-bold text-slate-400">생성 앱</span>
-                            <button
-                              type="button"
-                              onClick={() => setApiTitleFilter(null)}
-                              className={`cursor-pointer rounded-full border px-2.5 py-1 text-[10px] font-bold transition-colors ${
-                                apiTitleFilter === null
-                                  ? 'border-brand-200 bg-brand-50 text-brand-600'
-                                  : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
-                              }`}
-                            >
-                              전체 {apiLinks.length}
-                            </button>
-                            {apiTitleGroups.map((group) => (
-                              <button
-                                key={group.title}
-                                type="button"
-                                onClick={() => setApiTitleFilter(group.title)}
-                                className={`flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-bold transition-colors ${
-                                  apiTitleFilter === group.title
-                                    ? 'border-brand-200 bg-brand-50 text-brand-600'
-                                    : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
-                                }`}
-                              >
-                                <Terminal className="w-2.5 h-2.5" />
-                                <span className="max-w-[160px] truncate" title={group.title}>{group.title}</span>
-                                <span className="text-slate-400">{group.count}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        <div className="flex items-center gap-2">
-                          <Input
-                            size="sm"
-                            value={apiSearch}
-                            onChange={(e) => setApiSearch(e.target.value)}
-                            placeholder="제목·슬러그·원본 주소로 검색"
-                            startContent={<Search className="w-3 h-3 text-slate-400" />}
-                            classNames={{ inputWrapper: 'h-8 min-h-8 bg-white border border-slate-200', input: 'text-[11px]' }}
-                          />
-                          {(apiSearch || apiTitleFilter !== null) && (
-                            <button
-                              type="button"
-                              onClick={() => { setApiSearch(''); setApiTitleFilter(null); }}
-                              className="shrink-0 cursor-pointer text-[10px] font-bold text-slate-400 hover:text-slate-700"
-                            >
-                              초기화
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {filteredLinks.length === 0 ? (
-                      <Card className="bg-white border border-slate-100 rounded-xl py-16 shadow-sm">
-                        <CardContent className="text-center flex flex-col items-center gap-2">
-                          <Link2 className="w-12 h-12 text-slate-200" />
-                          <p className="text-xs text-slate-400 font-medium">
-                            {linkSourceFilter !== 'api'
-                              ? '아직 대시보드에서 직접 생성한 단축 링크가 존재하지 않습니다.'
-                              : apiLinks.length === 0
-                                ? '아직 API로 생성된 단축 링크가 존재하지 않습니다.'
-                                : '조건에 맞는 단축 링크가 없습니다.'
-                            }
-                          </p>
-                        </CardContent>
-                      </Card>
-                    ) : (
-                      <div className="bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden">
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-xs border-collapse">
-                            <thead>
-                              <tr className="bg-slate-50/80 border-b border-slate-100 text-slate-500 font-bold">
-                                <th className="text-left p-3 pl-5 whitespace-nowrap">슬러그</th>
-                                <th className="text-left p-3 whitespace-nowrap">제목 / 원본 주소</th>
-                                <th className="text-left p-3 whitespace-nowrap">클릭</th>
-                                <th className="text-left p-3 whitespace-nowrap">생성일</th>
-                                <th className="text-left p-3 whitespace-nowrap">상태</th>
-                                <th className="text-right p-3 pr-4 whitespace-nowrap">작업</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-50">
-                              {filteredLinks.map((link) => {
-                                const openUrl = `${window.location.protocol}//${window.location.host}/${link.custom_slug || link.base_slug || link.slug}`;
-                                const isCopied = copiedId === link.id;
-                                return (
-                                  <tr
-                                    key={link.id}
-                                    className="hover:bg-slate-50/60 transition-colors group"
-                                  >
-                                    {/* 슬러그 */}
-                                    <td className="p-3 pl-5 align-middle">
-                                      <div className="font-mono font-bold text-slate-800 text-[11px]">
-                                        /{link.base_slug || link.slug}
-                                      </div>
-                                      {link.custom_slug && (
-                                        <div className="font-mono text-[10px] text-brand-500 mt-0.5">
-                                          /{link.custom_slug}
-                                        </div>
-                                      )}
-                                    </td>
-
-                                    {/* 제목 / 원본 주소 */}
-                                    <td className="p-3 align-middle max-w-xs">
-                                      {link.title ? (
-                                        <div className="font-semibold text-slate-700 truncate max-w-[240px]" title={link.title}>
-                                          {link.title}
-                                        </div>
-                                      ) : (
-                                        <div className="text-slate-300 italic text-[10px]">제목 없음</div>
-                                      )}
-                                      <div className="font-mono text-[10px] text-slate-400 truncate max-w-[240px] mt-0.5" title={link.original_url}>
-                                        {link.original_url}
-                                      </div>
-                                    </td>
-
-                                    {/* 클릭 수 */}
-                                    <td className="p-3 align-middle whitespace-nowrap">
-                                      <span className="font-extrabold text-slate-800">{link.click_count ?? 0}</span>
-                                      <span className="text-slate-400 ml-0.5">회</span>
-                                    </td>
-
-                                    {/* 생성일 */}
-                                    <td className="p-3 align-middle whitespace-nowrap text-slate-400">
-                                      {formatDate(link.created_at)}
-                                    </td>
-
-                                    {/* 상태 */}
-                                    <td className="p-3 align-middle">
-                                      <div className="flex flex-col gap-1">
-                                        <Chip
-                                          size="sm"
-                                          color={link.is_active === 1 ? 'success' : 'default'}
-                                          variant="flat"
-                                          className="px-1.5 h-4 text-[9px] font-bold"
-                                        >
-                                          {link.is_active === 1 ? '활성' : '비활성'}
-                                        </Chip>
-                                        <Chip
-                                          size="sm"
-                                          color={link.is_public === 1 ? 'secondary' : 'default'}
-                                          variant="flat"
-                                          className="px-1.5 h-4 text-[9px] font-bold"
-                                        >
-                                          {link.is_public === 1 ? '공개' : '비공개'}
-                                        </Chip>
-                                      </div>
-                                    </td>
-
-                                    {/* 작업 버튼 */}
-                                    <td className="p-3 pr-4 align-middle">
-                                      <div className="flex items-center justify-end gap-1">
-                                        <Tooltip content={isCopied ? '복사됨!' : '단축주소 클립보드에 복사'} delay={200}>
-                                          <Button
-                                            size="sm"
-                                            variant="flat"
-                                            color={isCopied ? 'success' : 'default'}
-                                            isIconOnly
-                                            onClick={() => copyToClipboard(link.id, link.custom_slug || link.base_slug || link.slug)}
-                                            className="rounded-lg w-7 h-7 min-w-0 p-0"
-                                          >
-                                            {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                                          </Button>
-                                        </Tooltip>
-
-                                        <Tooltip content="새 탭에서 단축주소 열기" delay={200}>
-                                          <Button
-                                            size="sm"
-                                            variant="flat"
-                                            color="default"
-                                            isIconOnly
-                                            onClick={() => window.open(openUrl, '_blank')}
-                                            className="rounded-lg w-7 h-7 min-w-0 p-0"
-                                          >
-                                            <ExternalLink className="w-3 h-3" />
-                                          </Button>
-                                        </Tooltip>
-
-                                        <Tooltip content="QR 코드 보기 및 PNG 저장" delay={200}>
-                                          <Button
-                                            size="sm"
-                                            variant="flat"
-                                            color="secondary"
-                                            isIconOnly
-                                            onClick={() => setQrModalLink(link)}
-                                            className="rounded-lg w-7 h-7 min-w-0 p-0"
-                                          >
-                                            <QrCode className="w-3 h-3" />
-                                          </Button>
-                                        </Tooltip>
-
-                                        <Tooltip content="접속 통계 보기 (최근 30일 클릭 차트)" delay={200}>
-                                          <Button
-                                            size="sm"
-                                            variant="flat"
-                                            color="primary"
-                                            isIconOnly
-                                            onClick={() => openStats(link)}
-                                            className="rounded-lg w-7 h-7 min-w-0 p-0"
-                                          >
-                                            <TrendingUp className="w-3 h-3" />
-                                          </Button>
-                                        </Tooltip>
-
-                                        <Tooltip content="제목·URL·비밀번호·만료일 편집" delay={200}>
-                                          <Button
-                                            size="sm"
-                                            variant="flat"
-                                            color="default"
-                                            isIconOnly
-                                            onClick={() => startEdit(link)}
-                                            className="rounded-lg w-7 h-7 min-w-0 p-0"
-                                            disabled={user && user.level < 2}
-                                          >
-                                            <Edit3 className="w-3 h-3" />
-                                          </Button>
-                                        </Tooltip>
-
-                                        <Tooltip content="단축주소 영구 삭제" delay={200}>
-                                          <Button
-                                            size="sm"
-                                            variant="flat"
-                                            color="danger"
-                                            isIconOnly
-                                            onClick={() => handleDeleteLink(link.id)}
-                                            className="rounded-lg w-7 h-7 min-w-0 p-0"
-                                            disabled={user && user.level < 2}
-                                          >
-                                            <Trash2 className="w-3 h-3" />
-                                          </Button>
-                                        </Tooltip>
-                                      </div>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
+                      </Tooltip>
+                    ))}
                   </div>
- 
-                  {/* 우측 슬라이드-오버 드로어 편집기 */}
-                  <div className={`fixed inset-0 z-50 overflow-hidden transition-all duration-300 ${editingLink ? 'visible pointer-events-auto' : 'invisible pointer-events-none'}`}>
-                    {/* 백드롭 */}
-                    <div 
-                      className={`absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity duration-300 ${editingLink ? 'opacity-100' : 'opacity-0'}`} 
-                      onClick={() => setEditingLink(null)}
-                    />
-                    
-                    <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-                      <div 
-                        className={`w-screen max-w-md bg-white border-l border-slate-200 shadow-2xl flex flex-col justify-between transition-transform duration-300 transform ${editingLink ? 'translate-x-0' : 'translate-x-full'}`}
-                      >
-                        {editingLink && (
-                          <div className="h-full flex flex-col justify-between">
-                            <div className="p-6 overflow-y-auto flex-1 space-y-5">
-                              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                                <div className="space-y-0.5">
-                                  <h3 className="font-bold text-base text-slate-800">단축 링크 편집</h3>
-                                  <p className="text-[10px] text-brand-600 font-bold font-display">
-                                    dgedu.link/{editingLink.base_slug || editingLink.slug}
-                                    {editingLink.custom_slug && <span className="text-slate-400 font-normal"> · /{editingLink.custom_slug}</span>}
-                                  </p>
-                                </div>
-                                <Chip size="sm" variant="flat" color="secondary">수정 모드</Chip>
-                              </div>
- 
+                }
+              >
+                {/* 앱별 필터 - API 로 만든 링크에서만. title 을 앱 이름으로 쓴다 */}
+                {linkSourceFilter === 'api' && apiLinks.length > 0 && (
+                  <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-3">
+                    {showApiTitleChips && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-0.5 text-[11px] font-bold text-slate-500">만든 앱</span>
+                        <button
+                          type="button"
+                          onClick={() => setApiTitleFilter(null)}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            apiTitleFilter === null ? 'border-brand-200 bg-brand-50 text-brand-600' : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          전체 {apiLinks.length}
+                        </button>
+                        {apiTitleGroups.map((group) => (
+                          <button
+                            key={group.title}
+                            type="button"
+                            onClick={() => setApiTitleFilter(group.title)}
+                            className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              apiTitleFilter === group.title ? 'border-brand-200 bg-brand-50 text-brand-600' : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            <Terminal className="size-3" />
+                            <span className="max-w-[160px] truncate" title={group.title}>{group.title}</span>
+                            <span className="text-slate-400">{group.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                          value={apiSearch}
+                          onChange={(e) => setApiSearch(e.target.value)}
+                          placeholder="제목·슬러그·원본 주소로 찾기"
+                          className="h-8 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs outline-none focus:border-brand-400"
+                        />
+                      </div>
+                      {(apiSearch || apiTitleFilter !== null) && (
+                        <ActionButton size="sm" tone="ghost" onClick={() => { setApiSearch(''); setApiTitleFilter(null); }}>초기화</ActionButton>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {filteredLinks.length === 0 ? (
+                  <EmptyState
+                    icon={<Link2 />}
+                    text={linkSourceFilter !== 'api'
+                      ? '아직 대시보드에서 만든 단축주소가 없습니다.'
+                      : apiLinks.length === 0 ? '아직 API로 만든 단축주소가 없습니다.' : '조건에 맞는 단축주소가 없습니다.'}
+                  />
+                ) : (
+                  <LinksTable links={filteredLinks} copiedId={copiedId} cannotEdit={!!user && user.level < 2} actions={linkActions} />
+                )}
+              </SectionCard>
+
+              {/* 편집 패널 */}
+              <SideDrawer
+                open={!!editingLink}
+                onClose={() => setEditingLink(null)}
+                icon={<Edit3 />}
+                title="단축주소 편집"
+                subtitle={editingLink && <SlugLine base={editingLink.base_slug || editingLink.slug} custom={editingLink.custom_slug} />}
+                footer={<>
+                  <ActionButton full tone="soft" onClick={() => setEditingLink(null)}>취소</ActionButton>
+                  <ActionButton full tone="primary" type="submit" form="editForm" loading={isSaving}>저장</ActionButton>
+                </>}
+              >
+                {editingLink && (
                               <form onSubmit={handleUpdateLink} id="editForm" className="space-y-4 text-xs">
                                 {/* 슬러그 섹션 */}
                                 <div className="space-y-2 p-3 rounded-lg bg-slate-50 border border-slate-100">
@@ -1777,56 +1556,21 @@ export default function Dashboard() {
                                   </div>
                                 </div>
                               </form>
-                            </div>
- 
-                            <div className="p-6 border-t border-slate-100 bg-slate-50 flex gap-3">
-                              <Button
-                                variant="flat"
-                                color="default"
-                                className="flex-1 rounded-lg font-bold"
-                                onClick={() => setEditingLink(null)}
-                              >
-                                취소
-                              </Button>
-                              <Button
-                                type="submit"
-                                form="editForm"
-                                color="primary"
-                                className="flex-1 rounded-lg font-bold shadow-md shadow-primary/10"
-                                isLoading={isSaving}
-                              >
-                                변경사항 저장
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                )}
+              </SideDrawer>
 
-                  {/* 단축주소 생성 드로어 */}
-                  <div className={`fixed inset-0 z-50 overflow-hidden transition-all duration-300 ${isCreateDrawerOpen ? 'visible pointer-events-auto' : 'invisible pointer-events-none'}`}>
-                    {/* 백드롭 */}
-                    <div
-                      className={`absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity duration-300 ${isCreateDrawerOpen ? 'opacity-100' : 'opacity-0'}`}
-                      onClick={() => setIsCreateDrawerOpen(false)}
-                    />
-
-                    <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-                      <div
-                        className={`w-screen max-w-md bg-white border-l border-slate-200 shadow-2xl flex flex-col justify-between transition-transform duration-300 transform ${isCreateDrawerOpen ? 'translate-x-0' : 'translate-x-full'}`}
-                      >
-                        <div className="h-full flex flex-col justify-between">
-                          {/* 드로어 헤더 */}
-                          <div className="p-6 overflow-y-auto flex-1 space-y-5">
-                            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                              <div className="space-y-0.5">
-                                <h3 className="font-bold text-base text-slate-800">단축주소 생성</h3>
-                                <p className="text-[10px] text-brand-600 font-bold font-display">세부 설정 후 생성합니다</p>
-                              </div>
-                              <Chip size="sm" variant="flat" color="primary">새 링크</Chip>
-                            </div>
-
+              {/* 만들기 패널 */}
+              <SideDrawer
+                open={isCreateDrawerOpen}
+                onClose={() => setIsCreateDrawerOpen(false)}
+                icon={<Plus />}
+                title="새 단축주소 만들기"
+                subtitle="자세한 설정을 정하고 만들기를 누르세요"
+                footer={<>
+                  <ActionButton full tone="soft" onClick={() => setIsCreateDrawerOpen(false)}>취소</ActionButton>
+                  <ActionButton full tone="primary" type="submit" form="createForm" loading={isCreating}>만들기</ActionButton>
+                </>}
+              >
                             <form onSubmit={handleCreateLink} id="createForm" className="space-y-4 text-xs">
                               {/* 원본 URL */}
                               <div className="space-y-1.5">
@@ -1979,117 +1723,51 @@ export default function Dashboard() {
                                 </div>
                               </div>
                             </form>
-                          </div>
+              </SideDrawer>
 
-                          {/* 드로어 하단 버튼 */}
-                          <div className="p-6 border-t border-slate-100 bg-slate-50 flex gap-3">
-                            <Button
-                              variant="flat"
-                              color="default"
-                              className="flex-1 rounded-lg font-bold"
-                              onClick={() => setIsCreateDrawerOpen(false)}
-                            >
-                              취소
-                            </Button>
-                            <Button
-                              type="submit"
-                              form="createForm"
-                              color="primary"
-                              className="flex-1 rounded-lg font-bold shadow-md shadow-primary/10"
-                              isLoading={isCreating}
-                            >
-                              단축주소 생성
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+              {/* 접속 통계·관리 패널 */}
+              <SideDrawer
+                open={!!statsDrawerLink}
+                onClose={() => setStatsDrawerLink(null)}
+                icon={<TrendingUp />}
+                title="접속 통계 및 관리"
+                subtitle={statsDrawerLink && <SlugLine base={statsDrawerLink.base_slug || statsDrawerLink.slug} custom={statsDrawerLink.custom_slug} />}
+              >
+                {statsDrawerLink && (
+                  <>
+                    <InfoBox>
+                      <InfoRow label="제목">{statsDrawerLink.title || <span className="font-normal italic text-slate-400">없음</span>}</InfoRow>
+                      <InfoRow label="원본 주소"><InfoLink href={statsDrawerLink.original_url} /></InfoRow>
+                      <InfoRow label="만든 날">{formatDate(statsDrawerLink.created_at)}</InfoRow>
+                      {statsDrawerLink.expires_at && <InfoRow label="종료일">{formatDate(statsDrawerLink.expires_at)}</InfoRow>}
+                      <InfoRow label="상태">{statsDrawerLink.is_active === 1 ? '연결 중' : '비활성'}{statsDrawerLink.is_public === 1 ? ' · 목록 공개' : ''}{statsDrawerLink.password ? ' · 비밀번호' : ''}</InfoRow>
+                      <InfoRow label={<><BarChart3 className="size-3.5 text-brand-500" />누적 클릭</>} big divider>
+                        {statsDrawerLink.click_count ?? 0}<span className="ml-1 text-xs font-normal text-slate-400">회</span>
+                      </InfoRow>
+                    </InfoBox>
 
-                  {/* 통계 드로어 */}
-                  <div className={`fixed inset-0 z-50 overflow-hidden transition-all duration-300 ${statsDrawerLink ? 'visible pointer-events-auto' : 'invisible pointer-events-none'}`}>
-                    <div
-                      className={`absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity duration-300 ${statsDrawerLink ? 'opacity-100' : 'opacity-0'}`}
-                      onClick={() => setStatsDrawerLink(null)}
-                    />
-                    <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-                      <div className={`w-screen max-w-md bg-white border-l border-slate-200 shadow-2xl flex flex-col transition-transform duration-300 transform ${statsDrawerLink ? 'translate-x-0' : 'translate-x-full'}`}>
-                        {statsDrawerLink && (
-                          <div className="h-full flex flex-col">
-                            {/* 헤더 */}
-                            <div className="p-6 border-b border-slate-100 flex items-center justify-between flex-shrink-0">
-                              <div className="space-y-0.5 min-w-0">
-                                <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
-                                  <TrendingUp className="w-4 h-4 text-brand-600 flex-shrink-0" />
-                                  접속 통계
-                                </h3>
-                                <p className="text-[10px] text-brand-600 font-bold font-mono truncate">
-                                  dgedu.link/{statsDrawerLink.base_slug || statsDrawerLink.slug}
-                                  {statsDrawerLink.custom_slug && <span className="text-slate-400 font-normal"> · /{statsDrawerLink.custom_slug}</span>}
-                                </p>
-                              </div>
-                              <Tooltip content="통계 패널 닫기" delay={300}>
-                                <Button
-                                  size="sm" variant="light" isIconOnly
-                                  onClick={() => setStatsDrawerLink(null)}
-                                  className="rounded-lg w-7 h-7 min-w-0 p-0 text-slate-400 flex-shrink-0 ml-2"
-                                >✕</Button>
-                              </Tooltip>
-                            </div>
+                    <DrawerSection title="최근 30일 일별 접속">
+                      {isLoadingStats ? <Spinner /> : <StatsBarChart dailyClicks={statsData?.daily_clicks || []} />}
+                    </DrawerSection>
 
-                            {/* 컨텐츠 */}
-                            <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                              {/* 기본 정보 */}
-                              <div className="bg-slate-50 rounded-xl p-4 space-y-3 text-xs">
-                                <div className="flex items-start justify-between gap-3">
-                                  <span className="text-slate-400 font-bold flex-shrink-0">제목</span>
-                                  <span className="text-slate-800 font-semibold text-right break-words max-w-[240px]">
-                                    {statsDrawerLink.title || <span className="text-slate-300 italic font-normal">없음</span>}
-                                  </span>
-                                </div>
-                                <div className="flex items-start justify-between gap-3">
-                                  <span className="text-slate-400 font-bold flex-shrink-0">원본 주소</span>
-                                  <a
-                                    href={statsDrawerLink.original_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-brand-600 font-mono text-[10px] text-right break-all hover:underline max-w-[240px]"
-                                  >
-                                    {statsDrawerLink.original_url}
-                                  </a>
-                                </div>
-                                <div className="flex items-center justify-between gap-3">
-                                  <span className="text-slate-400 font-bold">생성일시</span>
-                                  <span className="text-slate-600 font-semibold">{formatDate(statsDrawerLink.created_at)}</span>
-                                </div>
-                                <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-100">
-                                  <span className="text-slate-500 font-bold flex items-center gap-1.5">
-                                    <BarChart3 className="w-3.5 h-3.5 text-brand-500" />
-                                    누적 클릭
-                                  </span>
-                                  <span className="text-slate-800 font-extrabold text-lg">{statsDrawerLink.click_count ?? 0}<span className="text-xs font-normal text-slate-400 ml-1">회</span></span>
-                                </div>
-                              </div>
+                    <ManageSection>
+                      <ActionButton full tone="brand" icon={<Edit3 />} disabled={!!user && user.level < 2}
+                        onClick={() => { const l = statsDrawerLink; setStatsDrawerLink(null); startEdit(l); }}>편집</ActionButton>
+                      <ActionButton full tone="soft" icon={<QrCode />} onClick={() => setQrModalLink(statsDrawerLink)}>QR 코드</ActionButton>
+                      <ActionButton full tone="danger" icon={<Trash2 />} disabled={!!user && user.level < 2} onClick={() => setConfirmDelLink(statsDrawerLink)}>삭제</ActionButton>
+                    </ManageSection>
+                  </>
+                )}
+              </SideDrawer>
 
-                              {/* 일별 접속 그래프 */}
-                              <div className="space-y-3">
-                                <h4 className="font-bold text-sm text-slate-800">최근 30일 일별 접속 현황</h4>
-                                {isLoadingStats ? (
-                                  <div className="flex items-center justify-center py-14">
-                                    <div className="w-6 h-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
-                                  </div>
-                                ) : (
-                                  <StatsBarChart dailyClicks={statsData?.daily_clicks || []} />
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                </div>
+              {confirmDelLink && (
+                <ConfirmModal
+                  title={`'${confirmDelLink.title || '/' + (confirmDelLink.base_slug || confirmDelLink.slug)}' 삭제`}
+                  body="지우면 이 주소로 들어와도 더는 연결되지 않습니다. 되돌릴 수 없습니다."
+                  okLabel="삭제" okTone="danger" icon={<Trash2 />}
+                  busy={deletingLink} onCancel={() => setConfirmDelLink(null)} onOk={() => handleDeleteLink(confirmDelLink.id)}
+                />
+              )}
             </>
           )}
 
@@ -2114,7 +1792,6 @@ export default function Dashboard() {
                 getHeaders={getHeaders}
                 setSuccessMsg={setSuccessMsg}
                 setError={setError}
-                setQrModalLink={setQrModalLink}
                 userEmail={user?.email}
               />
             )
@@ -2474,7 +2151,7 @@ export default function Dashboard() {
                             onChange={(e) => setUpgradeReqLevel(Number(e.target.value))}
                             className="w-full bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 py-2.5 px-3 outline-none focus:bg-white focus:border-brand-400 transition-colors"
                           >
-                            <option value={0} disabled>— 요청할 등급 선택 —</option>
+                            <option value={0} disabled>요청할 등급 선택</option>
                             {user.level < 2 && <option value={2}>2단계: 인증사용자 (링크 생성·관리)</option>}
                             {user.level < 3 && <option value={3}>3단계: 고급사용자 (설문·API Key 발급)</option>}
                           </select>
@@ -3288,7 +2965,10 @@ export default function Dashboard() {
       </main>
 
       {/* QR 코드 드로어 */}
-      <QrDrawer link={qrModalLink} onClose={() => setQrModalLink(null)} />
+      <QrDrawer
+        target={qrModalLink && { ...qrModalLink, countLabel: '누적 클릭', count: qrModalLink.click_count ?? 0 }}
+        onClose={() => setQrModalLink(null)}
+      />
 
       {/* 🗝 발급 키 1회 노출 모달 */}
       {showKeyResultModal && generatedKeyResult && (
@@ -3349,262 +3029,65 @@ export default function Dashboard() {
   );
 }
 
-// 일별 클릭 통계 바 차트 (SVG 기반, 외부 라이브러리 없음)
-function StatsBarChart({ dailyClicks }: { dailyClicks: { date: string; clicks: number }[] }) {
-  const DAYS = 30;
-  const today = new Date();
-
-  const dates = Array.from({ length: DAYS }, (_, i) => {
-    const d = new Date(today);
-    d.setDate(today.getDate() - (DAYS - 1 - i));
-    return d.toISOString().split('T')[0];
-  });
-
-  const clickMap: Record<string, number> = {};
-  dailyClicks.forEach(({ date, clicks }) => { clickMap[date] = clicks; });
-
-  const data = dates.map(date => ({ date, clicks: clickMap[date] || 0 }));
-  const maxClicks = Math.max(...data.map(d => d.clicks), 1);
-  const totalClicks = data.reduce((s, d) => s + d.clicks, 0);
-
-  if (totalClicks === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 gap-3 text-slate-300">
-        <BarChart3 className="w-10 h-10" />
-        <p className="text-xs text-slate-400">최근 30일 간 접속 기록이 없습니다.</p>
-      </div>
-    );
-  }
-
-  // SVG 크기 계산
-  const W = 340;
-  const BAR_AREA_H = 90;
-  const LABEL_OFFSET = 14;
-  const H = BAR_AREA_H + LABEL_OFFSET + 6;
-  const barW = Math.floor((W - 8) / DAYS) - 1;
-  const step = (W - 8) / DAYS;
-
-  return (
-    <div className="space-y-3">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ overflow: 'visible' }}>
-        {/* 최대값 기준선 */}
-        <line x1={0} y1={4} x2={W} y2={4} stroke="#e2e8f0" strokeWidth={0.5} strokeDasharray="2 2" />
-        <text x={2} y={3} fontSize={6.5} fill="#94a3b8" dominantBaseline="auto">{maxClicks}회</text>
-
-        {data.map((d, i) => {
-          const barH = Math.max((d.clicks / maxClicks) * BAR_AREA_H, d.clicks > 0 ? 3 : 0.5);
-          const x = 4 + i * step;
-          const y = BAR_AREA_H - barH + 4;
-          const showLabel = i === 0 || i === DAYS - 1 || (i + 1) % 6 === 0;
-          const dateObj = new Date(d.date + 'T00:00:00');
-          const label = `${dateObj.getMonth() + 1}/${dateObj.getDate()}`;
-
-          return (
-            <g key={d.date}>
-              <rect
-                x={x}
-                y={y}
-                width={Math.max(barW, 2)}
-                height={barH}
-                rx={1.5}
-                fill={d.clicks > 0 ? '#3692ff' : '#e2e8f0'}
-                opacity={d.clicks > 0 ? 0.82 : 0.6}
-              />
-              {showLabel && (
-                <text
-                  x={x + barW / 2}
-                  y={BAR_AREA_H + LABEL_OFFSET + 2}
-                  textAnchor="middle"
-                  fontSize={6.5}
-                  fill="#94a3b8"
-                >
-                  {label}
-                </text>
-              )}
-              {d.clicks > 0 && (
-                <title>{d.date}: {d.clicks}회</title>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-      <p className="text-[10px] text-slate-400 text-center">
-        기간 내 총 <strong className="text-slate-700 font-extrabold">{totalClicks}회</strong> 접속
-      </p>
-    </div>
-  );
+// ───────────── 단축주소 표 ─────────────
+interface LinkActions {
+  copy: (id: number, slug: string) => void;
+  qr: (l: LinkItem) => void;
+  stats: (l: LinkItem) => void;
+  edit: (l: LinkItem) => void;
+  del: (l: LinkItem) => void;
 }
 
-// QR 드로어 — 우측 슬라이드 드로어 + 복사 애니메이션 + PNG 다운로드 + 원본 슬러그 기준
-function QrDrawer({ link, onClose }: { link: LinkItem | null; onClose: () => void }) {
-  const qrSlug = link ? (link.base_slug || link.slug) : '';
-  const shortUrl = link ? `${window.location.protocol}//${window.location.host}/${qrSlug}` : '';
-  const imgRef = useRef<HTMLImageElement>(null);
-  const [copied, setCopied] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(shortUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {}
-  };
-
-  // 화면에 렌더된 <img>를 canvas로 그려서 PNG 다운로드 (서버 응답 무관)
-  const handleDownload = async () => {
-    if (downloading || !link) return;
-    setDownloading(true);
-    try {
-      const img = imgRef.current;
-      if (!img || !img.complete || img.naturalWidth === 0) {
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      const target = imgRef.current!;
-      const canvas = document.createElement('canvas');
-      canvas.width = target.naturalWidth || 600;
-      canvas.height = target.naturalHeight || 600;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(target, 0, 0);
-        canvas.toBlob((blob) => {
-          if (!blob) return;
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${qrSlug}-qr.png`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }, 'image/png');
-      }
-    } finally {
-      setTimeout(() => setDownloading(false), 600);
-    }
-  };
-
-  return (
-    <div className={`fixed inset-0 z-50 overflow-hidden transition-all duration-300 ${link ? 'visible pointer-events-auto' : 'invisible pointer-events-none'}`}>
-      <div
-        className={`absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity duration-300 ${link ? 'opacity-100' : 'opacity-0'}`}
-        onClick={onClose}
-      />
-      <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-        <div className={`w-screen max-w-md bg-white border-l border-slate-200 shadow-2xl flex flex-col transition-transform duration-300 transform ${link ? 'translate-x-0' : 'translate-x-full'}`}>
-          {link && (
-            <div className="h-full flex flex-col">
-              {/* 헤더 */}
-              <div className="p-6 border-b border-slate-100 flex items-center justify-between flex-shrink-0">
-                <div className="space-y-0.5 min-w-0">
-                  <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
-                    <QrCode className="w-4 h-4 text-brand-600 flex-shrink-0" />
-                    QR 코드
-                  </h3>
-                  <p className="text-[10px] text-brand-600 font-bold font-mono truncate">
-                    dgedu.link/{qrSlug}
-                    {link.custom_slug && <span className="text-slate-400 font-normal"> · /{link.custom_slug}</span>}
-                  </p>
-                </div>
-                <Tooltip content="QR 패널 닫기" delay={300}>
-                  <Button
-                    size="sm" variant="light" isIconOnly
-                    onClick={onClose}
-                    className="rounded-lg w-7 h-7 min-w-0 p-0 text-slate-400 flex-shrink-0 ml-2"
-                  >✕</Button>
-                </Tooltip>
-              </div>
-
-              {/* 컨텐츠 */}
-              <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center gap-6">
-                {/* QR 이미지 */}
-                <div className="bg-white border-2 border-slate-100 rounded-xl p-4 shadow-sm">
-                  <img
-                    ref={imgRef}
-                    src={`/qr/${qrSlug}`}
-                    alt={`QR for /${qrSlug}`}
-                    className="w-64 h-64 block"
-                  />
-                </div>
-
-                {/* 단축주소 표시 */}
-                <div className="w-full text-center space-y-1">
-                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wide">단축주소 (원본 슬러그)</p>
-                  <code className="text-sm font-mono font-bold text-brand-600 break-all">{shortUrl}</code>
-                </div>
-
-                {/* 복사 + 다운로드 버튼 */}
-                <div className="w-full flex gap-2">
-                  <Button
-                    size="sm"
-                    variant={copied ? 'solid' : 'flat'}
-                    color={copied ? 'success' : 'default'}
-                    className={`flex-1 rounded-lg font-bold text-xs transition-all duration-300 ${copied ? 'scale-[1.02]' : ''}`}
-                    startContent={copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    onClick={handleCopy}
-                  >
-                    {copied ? '복사됨!' : '주소 복사'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    color="primary"
-                    className="flex-1 rounded-lg font-bold text-xs"
-                    onClick={handleDownload}
-                    isLoading={downloading}
-                  >
-                    ⬇ PNG 저장
-                  </Button>
-                </div>
-
-                {/* 링크 기본 정보 */}
-                <div className="w-full bg-slate-50 rounded-xl p-4 space-y-3 text-xs">
-                  {link.title && (
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="text-slate-400 font-bold flex-shrink-0">제목</span>
-                      <span className="text-slate-800 font-semibold text-right break-words max-w-[240px]">{link.title}</span>
-                    </div>
-                  )}
-                  {/* 설문은 원본 주소 행 생략 */}
-                  {(link as any).kind !== 'survey' && link.original_url && (
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="text-slate-400 font-bold flex-shrink-0">원본 주소</span>
-                      <a
-                        href={link.original_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-brand-600 font-mono text-[10px] text-right break-all hover:underline max-w-[240px]"
-                      >
-                        {link.original_url}
-                      </a>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-100">
-                    {(link as any).kind === 'survey' ? (
-                      <>
-                        <span className="text-slate-400 font-bold">누적 응답</span>
-                        <span className="text-slate-800 font-extrabold text-base">
-                          {(link as any).response_count ?? 0}
-                          <span className="text-xs font-normal text-slate-400 ml-1">건</span>
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-slate-400 font-bold">누적 클릭</span>
-                        <span className="text-slate-800 font-extrabold text-base">
-                          {link.click_count ?? 0}
-                          <span className="text-xs font-normal text-slate-400 ml-1">회</span>
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+function fmtLinkDate(dateStr: string | null) {
+  if (!dateStr) return '-';
+  const utc = dateStr.replace(' ', 'T') + (dateStr.includes('Z') || dateStr.includes('+') ? '' : 'Z');
+  return new Date(utc).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 }
+
+const LinksTable = memo(function LinksTable({ links, copiedId, cannotEdit, actions }: {
+  links: LinkItem[]; copiedId: number | null; cannotEdit: boolean; actions: LinkActions;
+}) {
+  return (
+    <DataTable head={['슬러그', '제목 / 원본 주소', '클릭', '만든 날', '상태', '작업']}>
+      {links.map((link) => {
+        const slug = link.custom_slug || link.base_slug || link.slug;
+        const openUrl = `${window.location.protocol}//${window.location.host}/${slug}`;
+        const isCopied = copiedId === link.id;
+        return (
+          <tr key={link.id} className="transition-colors hover:bg-slate-50/60">
+            <td className={TD}><SlugCell base={link.base_slug || link.slug} custom={link.custom_slug} /></td>
+            <td className={TD}><TitleCell title={link.title} url={link.original_url} /></td>
+            <td className={`${TD} whitespace-nowrap`}>
+              <span className="font-extrabold text-slate-800">{link.click_count ?? 0}</span><span className="ml-0.5 text-slate-400">회</span>
+            </td>
+            <td className={`${TD} whitespace-nowrap text-slate-500`}>
+              {fmtLinkDate(link.created_at)}
+              {link.expires_at && <div className="mt-0.5 text-[11px] text-slate-400">{fmtLinkDate(link.expires_at)} 종료</div>}
+            </td>
+            <td className={TD}>
+              <div className="flex flex-col gap-1">
+                {link.is_active === 1
+                  ? <StatusBadge tone="success">연결 중</StatusBadge>
+                  : <StatusBadge tone="default" tip="주소로 들어와도 원본으로 연결되지 않습니다">비활성</StatusBadge>}
+                {link.is_public === 1 && <StatusBadge tone="brand" tip="에듀링크 첫 화면 목록에 보입니다">목록 공개</StatusBadge>}
+                {link.password && <StatusBadge tone="violet" tip="숫자 6자리 비밀번호를 넣어야 연결됩니다">비밀번호</StatusBadge>}
+              </div>
+            </td>
+            <td className={TD}>
+              <ActionsCell>
+                <IconAction tip={isCopied ? '복사했습니다' : '주소 복사'} tone={isCopied ? 'success' : 'default'} onClick={() => actions.copy(link.id, slug)}>
+                  {isCopied ? <Check /> : <Copy />}
+                </IconAction>
+                <IconAction tip="새 탭에서 열기" onClick={() => window.open(openUrl, '_blank')}><ExternalLink /></IconAction>
+                <IconAction tip="QR 코드 보기·PNG 저장" tone="violet" onClick={() => actions.qr(link)}><QrCode /></IconAction>
+                <IconAction tip="접속 통계·관리" tone="brand" onClick={() => actions.stats(link)}><TrendingUp /></IconAction>
+                <IconAction tip={cannotEdit ? '인증사용자(Lv.2)부터 고칠 수 있습니다' : '편집 (제목·원본 주소·비밀번호·종료일)'} onClick={() => actions.edit(link)} disabled={cannotEdit}><Edit3 /></IconAction>
+                <IconAction tip={cannotEdit ? '인증사용자(Lv.2)부터 지울 수 있습니다' : '삭제 (되돌릴 수 없음)'} tone="danger" onClick={() => actions.del(link)} disabled={cannotEdit}><Trash2 /></IconAction>
+              </ActionsCell>
+            </td>
+          </tr>
+        );
+      })}
+    </DataTable>
+  );
+});

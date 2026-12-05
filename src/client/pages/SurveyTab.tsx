@@ -1,10 +1,17 @@
 // src/client/pages/SurveyTab.tsx
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Card, CardContent, Chip, Input, Tooltip } from '@heroui/react';
+// 화면 틀은 단축주소·페이지·HTML 탭과 같다 (components/dash-ui.tsx, docs/dashboard-unify-plan.md)
+import { Input } from '@heroui/react';
 import {
-  FileText, Plus, Copy, ExternalLink, Trash2, Edit3, Check, BarChart3,
-  Download, QrCode, ArrowUp, ArrowDown, X, ChevronDown, ChevronUp, Settings, Mail
+  FileText, Plus, Copy, ExternalLink, Trash2, Edit3, Check, BarChart3, TrendingUp,
+  Download, QrCode, ArrowUp, ArrowDown, ChevronDown, ChevronUp, Settings, Mail
 } from 'lucide-react';
+import {
+  Tooltip, fmtDate, SummaryCard, SummaryGrid, SectionCard, EmptyState, DataTable, TD, SlugCell, TitleCell, ActionsCell,
+  IconAction, StatusBadge, ActionButton, SideDrawer, SlugLine, InfoBox, InfoRow, InfoLink, ManageSection,
+  QrDrawer, ConfirmModal,
+} from '../components/dash-ui';
+import { getJson, peekJson } from '../components/api-cache';
 
 type QuestionType = 'short' | 'long' | 'single' | 'multi' | 'rating' | 'phone' | 'email' | 'address' | 'media';
 type SurveyTheme = 'indigo' | 'emerald' | 'rose' | 'amber' | 'sky' | 'slate';
@@ -59,7 +66,6 @@ interface Props {
   getHeaders: () => Record<string, string>;
   setSuccessMsg: (m: string) => void;
   setError: (m: string) => void;
-  setQrModalLink: (link: any) => void;
   userEmail?: string;
 }
 
@@ -81,9 +87,9 @@ const QUESTION_TYPE_TOOLTIP: Record<QuestionType, string> = {
   single: '여러 선택지 중 하나만 선택 (라디오)',
   multi: '여러 선택지 중 여러 개 선택 가능 (체크박스)',
   rating: '1~N 점수 척도 (만족도/평점)',
-  phone: '휴대전화 번호 — 자동 하이픈 입력',
-  email: '이메일 주소 — 형식 검증',
-  address: '카카오 우편번호 검색 — 도로명/지번 + 상세주소',
+  phone: '휴대전화 번호 - 자동 하이픈 입력',
+  email: '이메일 주소 - 형식 검증',
+  address: '카카오 우편번호 검색 - 도로명/지번 + 상세주소',
   media: 'YouTube·이미지·동영상 URL을 설문에 삽입 (응답 불필요)',
 };
 
@@ -98,10 +104,15 @@ function genQid() {
   return 'q_' + Math.random().toString(36).slice(2, 9);
 }
 
-function formatDate(s: string | null | undefined) {
-  if (!s) return '-';
-  try { return new Date(s.replace(' ', 'T') + 'Z').toLocaleString('ko-KR'); }
-  catch { return s; }
+function publicSlug(s: SurveyItem): string {
+  return s.custom_slug || s.base_slug || s.slug;
+}
+function openUrlOf(s: SurveyItem): string {
+  return `${window.location.protocol}//${window.location.host}/${publicSlug(s)}`;
+}
+function themeOf(s: SurveyItem): SurveyTheme {
+  try { return (JSON.parse(s.survey_config || '{}').theme as SurveyTheme) || 'indigo'; }
+  catch { return 'indigo'; }
 }
 
 function hasAdvancedSettings(s: SurveyItem): boolean {
@@ -112,8 +123,13 @@ function hasAdvancedSettings(s: SurveyItem): boolean {
   } catch { return !!(s.custom_slug || s.password || s.expires_at || s.response_limit); }
 }
 
-export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrModalLink, userEmail }: Props) {
-  const [surveys, setSurveys] = useState<SurveyItem[]>([]);
+export default function SurveyTab({ getHeaders, setSuccessMsg, setError, userEmail }: Props) {
+  // 홈·이전 방문에서 받아 둔 목록을 먼저 보여 주고 뒤에서 새로 받는다 (components/api-cache)
+  const [surveys, setSurveys] = useState<SurveyItem[]>(() => peekJson('/api/surveys', getHeaders())?.surveys ?? []);
+  const [loading, setLoading] = useState(() => !peekJson('/api/surveys', getHeaders()));
+  const [qrTarget, setQrTarget] = useState<SurveyItem | null>(null);
+  const [confirmDel, setConfirmDel] = useState<SurveyItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [editing, setEditing] = useState<SurveyItem | null>(null);
   const [isCreating, setIsCreating] = useState(false);
 
@@ -151,18 +167,24 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrMo
   // 폴링 타이머
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const fetchSurveys = async () => {
+  const fetchSurveys = async (maxAge = 0) => {
     try {
-      const res = await fetch('/api/surveys', { headers: getHeaders() });
-      const data = await res.json();
+      const data = await getJson('/api/surveys', getHeaders(), { maxAge });
       if (data.success) setSurveys(data.surveys || []);
     } catch { /* silent */ }
+    finally { setLoading(false); }
   };
 
+  // 응답 수를 30초마다 새로 받는다. 브라우저 탭이 가려져 있으면 쉬고, 다시 보이면 바로 받는다.
   useEffect(() => {
-    fetchSurveys();
-    pollRef.current = setInterval(fetchSurveys, 30_000);
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+    fetchSurveys(3000);
+    pollRef.current = setInterval(() => { if (!document.hidden) fetchSurveys(); }, 30_000);
+    const onVisible = () => { if (!document.hidden) fetchSurveys(10_000); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   const resetForm = () => {
@@ -304,14 +326,34 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrMo
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm('이 설문을 삭제하시겠습니까? 응답 데이터도 함께 삭제됩니다.')) return;
+  const handleDelete = async (s: SurveyItem) => {
+    setDeleting(true);
     try {
-      const res = await fetch(`/api/surveys/${id}`, { method: 'DELETE', headers: getHeaders() });
+      const res = await fetch(`/api/surveys/${s.id}`, { method: 'DELETE', headers: getHeaders() });
       const data = await res.json();
-      if (data.success) { setSuccessMsg('설문이 삭제되었습니다.'); fetchSurveys(); }
-      else setError(data.error || '삭제 실패');
+      if (data.success) {
+        setSuccessMsg('설문을 삭제했습니다.');
+        setResultsView((prev) => (prev && prev.survey.id === s.id ? null : prev));
+        fetchSurveys();
+      }
+      else setError(data.error || '삭제하지 못했습니다.');
     } catch { setError('서버 연결 실패'); }
+    finally { setDeleting(false); setConfirmDel(null); }
+  };
+
+  // CSV 는 로그인 쿠키로 받는다 (개발 모의 권한이면 헤더가 필요해 fetch 로 받는다)
+  const downloadCsv = async (id: number) => {
+    const headers = getHeaders();
+    if (!headers['x-mock-role']) { window.open(`/api/surveys/${id}/responses.csv`, '_blank'); return; }
+    try {
+      const res = await fetch(`/api/surveys/${id}/responses.csv`, { headers });
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `survey-${id}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setError('내려받지 못했습니다.'); }
   };
 
   const openResults = async (id: number) => {
@@ -322,9 +364,6 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrMo
         setResultsView({ survey: data.survey, responses: data.responses });
         setResultsTab('summary');
         setIndividualIdx(0);
-        setTimeout(() => {
-          document.getElementById('survey-results-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 50);
       } else setError(data.error || '결과 조회 실패');
     } catch { setError('서버 연결 실패'); }
   };
@@ -334,209 +373,114 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrMo
     try {
       await navigator.clipboard.writeText(url);
       setCopiedId(id);
-      setSuccessMsg('설문지 주소가 복사되었습니다: ' + url);
+      setSuccessMsg('주소를 복사했습니다: ' + url);
       setTimeout(() => setCopiedId(null), 1500);
     } catch { setError('복사 실패'); }
   };
 
   const isDrawerOpen = isCreating || editing !== null;
+  const totalResponses = surveys.reduce((s, x) => s + (x.response_count || 0), 0);
+  const resultsSurvey = resultsView ? surveys.find((x) => x.id === resultsView.survey.id) : undefined;
 
   return (
-    <>
-      {/* 상단 통계 카드 */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
-        <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-          <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
-            <div className="bg-blue-50 p-2.5 rounded-xl text-blue-600"><FileText className="w-5 h-5" /></div>
-            <h3 className="text-2xl font-extrabold text-slate-800">{surveys.length}개</h3>
-            <p className="text-[11px] text-slate-400 font-bold">생성된 설문</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-          <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
-            <div className="bg-emerald-50 p-2.5 rounded-xl text-emerald-600"><BarChart3 className="w-5 h-5" /></div>
-            <h3 className="text-2xl font-extrabold text-slate-800">
-              {surveys.reduce((s, x) => s + (x.response_count || 0), 0)}회
-            </h3>
-            <p className="text-[11px] text-slate-400 font-bold">총 응답 수</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-          <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
-            <div className="bg-purple-50 p-2.5 rounded-xl text-purple-600"><FileText className="w-5 h-5" /></div>
-            <h3 className="text-2xl font-extrabold text-slate-800">
-              {surveys.filter(s => s.is_active === 1).length}개
-            </h3>
-            <p className="text-[11px] text-slate-400 font-bold">활성 설문</p>
-          </CardContent>
-        </Card>
-      </div>
+    <div className="space-y-6">
+      <SummaryGrid>
+        <SummaryCard icon={<FileText />} tone="blue" value={`${surveys.length}개`} label="만든 설문" />
+        <SummaryCard icon={<BarChart3 />} tone="emerald" value={`${totalResponses}건`} label="누적 응답 수" />
+        <SummaryCard icon={<FileText />} tone="purple" value={`${surveys.filter((s) => s.is_active === 1).length}개`} label="응답 받는 중" />
+      </SummaryGrid>
 
-      {/* 빠른 생성 입력바 */}
-      <Card className="bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden mb-6">
-        <CardContent className="p-4 sm:p-5">
-          <form
-            onSubmit={(e) => { e.preventDefault(); if (!quickTitle.trim()) return; startCreate(quickTitle.trim()); setQuickTitle(''); }}
-            className="flex items-center gap-3 w-full"
-          >
-            <div className="flex-1">
-              <Input
-                size="md"
-                required
-                placeholder="설문 제목을 입력하세요 (예: 2026 학부모 만족도 조사)"
-                value={quickTitle}
-                onChange={(e) => setQuickTitle(e.target.value)}
-                className="w-full font-medium"
-              />
-            </div>
-            <Tooltip content="제목 입력 후 상세 편집 드로어가 열립니다" delay={200}>
-              <Button
-                type="submit"
-                color="primary"
-                className="rounded-xl font-bold px-6 h-10 flex-shrink-0 shadow-md shadow-primary/10"
-                startContent={<Plus className="w-4 h-4" />}
-              >
-                설문 만들기
-              </Button>
-            </Tooltip>
-          </form>
-        </CardContent>
-      </Card>
+      <SectionCard icon={<Plus />} title="새 설문 만들기" hint="제목을 넣고 만들기를 누르면 오른쪽에 문항 편집 패널이 열립니다.">
+        <form
+          onSubmit={(e) => { e.preventDefault(); if (!quickTitle.trim()) return; startCreate(quickTitle.trim()); setQuickTitle(''); }}
+          className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]"
+        >
+          <Input required placeholder="설문 제목 (예: 2026 학부모 만족도 조사)" value={quickTitle} onChange={(e) => setQuickTitle(e.target.value)} />
+          <ActionButton type="submit" tone="primary" icon={<Plus />}>만들기</ActionButton>
+        </form>
+      </SectionCard>
 
-      {/* 설문 목록 */}
-      {surveys.length === 0 ? (
-        <Card className="bg-white border border-slate-100 rounded-xl py-16 shadow-sm">
-          <CardContent className="text-center flex flex-col items-center gap-2">
-            <FileText className="w-12 h-12 text-slate-200" />
-            <p className="text-xs text-slate-400 font-medium">아직 생성된 설문이 없습니다.</p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-50/80 border-b border-slate-100 text-slate-500 font-bold">
-                  <th className="text-left px-4 py-3 whitespace-nowrap">슬러그</th>
-                  <th className="text-left px-3 py-3 whitespace-nowrap">제목</th>
-                  <th className="text-left px-3 py-3 whitespace-nowrap">응답수 / 한도</th>
-                  <th className="text-left px-3 py-3 whitespace-nowrap">종료일</th>
-                  <th className="text-left px-3 py-3 whitespace-nowrap">상태</th>
-                  <th className="text-right px-4 py-3 whitespace-nowrap">작업</th>
+      <SectionCard icon={<FileText />} title="설문 목록" count={surveys.length} bodyClassName="">
+        {loading || surveys.length === 0 ? (
+          <EmptyState loading={loading} icon={<FileText />} text="아직 만든 설문이 없습니다. 위에서 새로 만들어 보세요." />
+        ) : (
+          <DataTable head={['슬러그', '제목 / 공개 주소', '응답', '만든 날', '상태', '작업']}>
+            {surveys.map((s) => {
+              const isCopied = copiedId === s.id;
+              const theme = themeOf(s);
+              const openUrl = openUrlOf(s);
+              const expired = !!s.expires_at && new Date(s.expires_at.replace(' ', 'T') + 'Z').getTime() < Date.now();
+              const full = !!s.response_limit && s.response_count >= s.response_limit;
+              return (
+                <tr key={s.id} className="transition-colors hover:bg-slate-50/60">
+                  <td className={TD}><SlugCell base={s.base_slug || s.slug} custom={s.custom_slug} /></td>
+                  <td className={TD}>
+                    <div className="flex items-center gap-2">
+                      <Tooltip content={`테마: ${THEMES[theme]?.label || theme}`}>
+                        <span className="inline-block size-2.5 shrink-0 rounded-full" style={{ background: THEMES[theme]?.color || '#4f46e5' }} />
+                      </Tooltip>
+                      <TitleCell title={s.title} url={openUrl} />
+                    </div>
+                  </td>
+                  <td className={`${TD} whitespace-nowrap`}>
+                    <span className="font-extrabold text-slate-800">{s.response_count ?? 0}</span>
+                    <span className="text-slate-400"> / {s.response_limit ?? '제한 없음'}</span>
+                  </td>
+                  <td className={`${TD} whitespace-nowrap text-slate-500`}>
+                    {fmtDate(s.created_at)}
+                    {s.expires_at && <div className="mt-0.5 text-[11px] text-slate-400">{fmtDate(s.expires_at)} 종료</div>}
+                  </td>
+                  <td className={TD}>
+                    <div className="flex flex-col gap-1">
+                      {s.is_active !== 1
+                        ? <StatusBadge tone="default" tip="편집에서 '활성화'를 켜면 다시 응답을 받습니다">비활성</StatusBadge>
+                        : expired
+                          ? <StatusBadge tone="warning" tip="종료일이 지났습니다">종료됨</StatusBadge>
+                          : full
+                            ? <StatusBadge tone="warning" tip="최대 응답 수에 도달했습니다">응답 마감</StatusBadge>
+                            : <StatusBadge tone="success">응답 받는 중</StatusBadge>}
+                      {s.password && <StatusBadge tone="violet" tip="숫자 6자리 비밀번호를 넣어야 열립니다">비밀번호</StatusBadge>}
+                    </div>
+                  </td>
+                  <td className={TD}>
+                    <ActionsCell>
+                      <IconAction tip={isCopied ? '복사했습니다' : '주소 복사'} tone={isCopied ? 'success' : 'default'} onClick={() => copyToClipboard(s.id, publicSlug(s))}>
+                        {isCopied ? <Check /> : <Copy />}
+                      </IconAction>
+                      <IconAction tip="새 탭에서 열기" onClick={() => window.open(openUrl, '_blank')}><ExternalLink /></IconAction>
+                      <IconAction tip="QR 코드 보기·PNG 저장" tone="violet" onClick={() => setQrTarget(s)}><QrCode /></IconAction>
+                      <IconAction tip="응답 결과·관리" tone="brand" onClick={() => openResults(s.id)}><TrendingUp /></IconAction>
+                      <IconAction tip="응답 CSV 내려받기" onClick={() => downloadCsv(s.id)}><Download /></IconAction>
+                      <IconAction tip="설문 편집 (문항·디자인·고급 설정)" onClick={() => startEdit(s)}><Edit3 /></IconAction>
+                      <IconAction tip="삭제 (되돌릴 수 없음)" tone="danger" onClick={() => setConfirmDel(s)}><Trash2 /></IconAction>
+                    </ActionsCell>
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-50">
-                {surveys.map(s => {
-                  const slugShown = s.custom_slug || s.base_slug || s.slug;
-                  const isCopied = copiedId === s.id;
-                  return (
-                    <tr key={s.id} className="hover:bg-slate-50/60">
-                      <td className="px-4 py-3">
-                        <div className="font-mono font-bold text-slate-800 text-[11px]">/{s.base_slug || s.slug}</div>
-                        {s.custom_slug && <div className="font-mono text-[10px] text-brand-500 mt-0.5">/{s.custom_slug}</div>}
-                      </td>
-                      <td className="px-3 py-3 max-w-xs">
-                        <div className="flex items-center gap-2">
-                          {(() => {
-                            try {
-                              const cfg = JSON.parse(s.survey_config || '{}');
-                              const theme = (cfg.theme as SurveyTheme) || 'indigo';
-                              return (
-                                <Tooltip content={`테마: ${THEMES[theme]?.label || theme}`} delay={200}>
-                                  <span className="w-2.5 h-2.5 rounded-full flex-shrink-0 inline-block"
-                                    style={{ background: THEMES[theme]?.color || '#4f46e5' }} />
-                                </Tooltip>
-                              );
-                            } catch { return null; }
-                          })()}
-                          <div className="font-semibold text-slate-700 truncate max-w-[240px]" title={s.title}>{s.title}</div>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        <span className="font-extrabold text-slate-800">{s.response_count ?? 0}</span>
-                        <span className="text-slate-400"> / {s.response_limit ?? '∞'}</span>
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap text-slate-400">{s.expires_at ? formatDate(s.expires_at) : '-'}</td>
-                      <td className="px-3 py-3">
-                        <div className="flex flex-col gap-1">
-                          <Chip size="sm" variant="flat" color={s.is_active === 1 ? 'success' : 'default'} className="px-1.5 h-4 text-[9px] font-bold">
-                            {s.is_active === 1 ? '활성' : '비활성'}
-                          </Chip>
-                          {s.password && <Chip size="sm" variant="flat" color="warning" className="px-1.5 h-4 text-[9px] font-bold">🔒 보호</Chip>}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1">
-                          <Tooltip content={isCopied ? '복사됨!' : '설문지 주소 클립보드에 복사'} delay={200}>
-                            <Button size="sm" variant="flat" color={isCopied ? 'success' : 'default'} isIconOnly className="rounded-lg w-7 h-7 min-w-0 p-0"
-                              onClick={() => copyToClipboard(s.id, slugShown)}>
-                              {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="새 탭에서 설문지 페이지 열기" delay={200}>
-                            <Button size="sm" variant="flat" isIconOnly className="rounded-lg w-7 h-7 min-w-0 p-0"
-                              onClick={() => window.open(`/${slugShown}`, '_blank')}>
-                              <ExternalLink className="w-3 h-3" />
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="QR 코드 보기 및 PNG 저장" delay={200}>
-                            <Button size="sm" variant="flat" color="secondary" isIconOnly className="rounded-lg w-7 h-7 min-w-0 p-0"
-                              onClick={() => setQrModalLink({
-                                id: s.id, slug: slugShown, base_slug: s.base_slug,
-                                custom_slug: s.custom_slug, title: s.title,
-                                kind: 'survey', response_count: s.response_count,
-                                original_url: '', click_count: 0,
-                              } as any)}>
-                              <QrCode className="w-3 h-3" />
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="설문 응답 결과 통계 보기" delay={200}>
-                            <Button size="sm" variant="flat" color="primary" isIconOnly className="rounded-lg w-7 h-7 min-w-0 p-0"
-                              onClick={() => openResults(s.id)}>
-                              <BarChart3 className="w-3 h-3" />
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="설문 응답 원본 CSV 다운로드" delay={200}>
-                            <Button size="sm" variant="flat" isIconOnly className="rounded-lg w-7 h-7 min-w-0 p-0"
-                              onClick={() => window.open(`/api/surveys/${s.id}/responses.csv`, '_blank')}>
-                              <Download className="w-3 h-3" />
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="설문 구성 및 디자인 편집" delay={200}>
-                            <Button size="sm" variant="flat" isIconOnly className="rounded-lg w-7 h-7 min-w-0 p-0"
-                              onClick={() => startEdit(s)}>
-                              <Edit3 className="w-3 h-3" />
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="설문 영구 삭제" delay={200}>
-                            <Button size="sm" variant="flat" color="danger" isIconOnly className="rounded-lg w-7 h-7 min-w-0 p-0"
-                              onClick={() => handleDelete(s.id)}>
-                              <Trash2 className="w-3 h-3" />
-                            </Button>
-                          </Tooltip>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+              );
+            })}
+          </DataTable>
+        )}
+      </SectionCard>
 
-      {/* Editor drawer */}
-      <div className={`fixed inset-0 z-50 ${isDrawerOpen ? 'visible' : 'invisible pointer-events-none'}`}>
-        <div className={`absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity ${isDrawerOpen ? 'opacity-100' : 'opacity-0'}`}
-          onClick={closeDrawer} />
-        <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-          <div className={`w-screen max-w-xl bg-white border-l border-slate-200 shadow-2xl flex flex-col transition-transform ${isDrawerOpen ? 'translate-x-0' : 'translate-x-full'}`}>
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between flex-shrink-0">
-              <h3 className="font-bold text-base text-slate-800">{editing ? '설문 편집' : '새 설문 만들기'}</h3>
-              <Button size="sm" variant="light" isIconOnly onClick={closeDrawer}><X className="w-4 h-4" /></Button>
-            </div>
+      <QrDrawer
+        target={qrTarget && { ...qrTarget, countLabel: '누적 응답', count: qrTarget.response_count ?? 0, countUnit: '건' }}
+        onClose={() => setQrTarget(null)}
+      />
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+      {/* 편집 패널 */}
+      <SideDrawer
+        open={isDrawerOpen}
+        onClose={closeDrawer}
+        width="lg"
+        icon={editing ? <Edit3 /> : <Plus />}
+        title={editing ? '설문 편집' : '새 설문 만들기'}
+        subtitle={editing ? <SlugLine base={editing.base_slug || editing.slug} custom={editing.custom_slug} /> : '문항을 넣고 만들기를 누르면 주소가 생깁니다'}
+        footer={<>
+          <ActionButton full tone="soft" onClick={closeDrawer}>취소</ActionButton>
+          <ActionButton full tone="primary" onClick={handleSave} loading={isSaving}>{editing ? '저장' : '만들기'}</ActionButton>
+        </>}
+      >
+        <div className="space-y-4 text-xs">
               {/* 제목 — 전체 폭 */}
               <div>
                 <label className="block font-bold text-slate-600 mb-1.5">제목 *</label>
@@ -548,7 +492,7 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrMo
                 <label className="block font-bold text-slate-600 mb-2">설문 테마</label>
                 <div className="flex gap-2 flex-wrap">
                   {(Object.entries(THEMES) as [SurveyTheme, typeof THEMES[SurveyTheme]][]).map(([key, t]) => (
-                    <Tooltip key={key} content={t.label} delay={150}>
+                    <Tooltip key={key} content={t.label}>
                       <button
                         type="button"
                         onClick={() => setFormTheme(key)}
@@ -695,7 +639,7 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrMo
                       <label htmlFor="formOnePerBrowser" className="font-bold text-slate-600 leading-relaxed">
                         브라우저 기준 중복 응답 제한
                         <span className="block text-[10px] text-slate-400 font-normal mt-0.5">
-                          같은 브라우저에서 재접속 시 이미 응답했다는 안내를 표시합니다. (localStorage 기반 — 시크릿/다른 기기는 제외)
+                          같은 브라우저에서 재접속 시 이미 응답했다는 안내를 표시합니다. (브라우저 저장 기준 - 시크릿 창·다른 기기는 막지 못합니다)
                         </span>
                       </label>
                     </div>
@@ -716,10 +660,10 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrMo
 
                 <div className="flex flex-wrap gap-1 mb-3">
                   {(Object.keys(QUESTION_TYPE_LABEL) as QuestionType[]).map(t => (
-                    <Tooltip key={t} content={QUESTION_TYPE_TOOLTIP[t]} delay={200}>
-                      <Button size="sm" variant="flat" className="rounded-lg text-[10px] h-7 px-2" onClick={() => addQuestion(t)}>
-                        + {QUESTION_TYPE_LABEL[t]}{nextRequired && <span className="text-red-500 ml-0.5">*</span>}
-                      </Button>
+                    <Tooltip key={t} content={QUESTION_TYPE_TOOLTIP[t]}>
+                      <ActionButton size="sm" tone="soft" onClick={() => addQuestion(t)}>
+                        + {QUESTION_TYPE_LABEL[t]}{nextRequired && <span className="ml-0.5 text-rose-500">*</span>}
+                      </ActionButton>
                     </Tooltip>
                   ))}
                 </div>
@@ -738,30 +682,57 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, setQrMo
                   ))}
                 </div>
               </div>
-            </div>
-
-            <div className="p-4 border-t border-slate-100 flex gap-2 flex-shrink-0">
-              <Button variant="flat" className="flex-1 rounded-lg" onClick={closeDrawer}>취소</Button>
-              <Button color="primary" className="flex-1 rounded-lg font-bold" onClick={handleSave} isLoading={isSaving}>
-                {editing ? '저장' : '생성'}
-              </Button>
-            </div>
-          </div>
         </div>
-      </div>
+      </SideDrawer>
 
-      {/* 결과 패널 (인라인) */}
-      {resultsView && (
-        <ResultsPanel
-          data={resultsView}
-          tab={resultsTab}
-          setTab={setResultsTab}
-          idx={individualIdx}
-          setIdx={setIndividualIdx}
-          onClose={() => setResultsView(null)}
+      {/* 응답 결과·관리 패널 */}
+      <SideDrawer
+        open={!!resultsView}
+        onClose={() => setResultsView(null)}
+        width="xl"
+        icon={<TrendingUp />}
+        title="응답 결과 및 관리"
+        subtitle={resultsView && <SlugLine base={resultsView.survey.base_slug || resultsView.survey.slug || resultsSurvey?.base_slug || ''} custom={resultsView.survey.custom_slug ?? resultsSurvey?.custom_slug} />}
+      >
+        {resultsView && (
+          <>
+            <InfoBox>
+              <InfoRow label="제목">{resultsView.survey.title}</InfoRow>
+              {resultsSurvey && <InfoRow label="공개 주소"><InfoLink href={openUrlOf(resultsSurvey)} /></InfoRow>}
+              {resultsSurvey && <InfoRow label="만든 날">{fmtDate(resultsSurvey.created_at)}</InfoRow>}
+              {resultsSurvey?.expires_at && <InfoRow label="종료일">{fmtDate(resultsSurvey.expires_at)}</InfoRow>}
+              <InfoRow label={<><BarChart3 className="size-3.5 text-brand-500" />누적 응답</>} big divider>
+                {resultsView.responses.length}
+                <span className="ml-1 text-xs font-normal text-slate-400">건{resultsSurvey?.response_limit ? ` / ${resultsSurvey.response_limit}` : ''}</span>
+              </InfoRow>
+            </InfoBox>
+
+            <ResultsPanel
+              data={resultsView}
+              tab={resultsTab}
+              setTab={setResultsTab}
+              idx={individualIdx}
+              setIdx={setIndividualIdx}
+            />
+
+            <ManageSection>
+              {resultsSurvey && <ActionButton full tone="brand" icon={<Edit3 />} onClick={() => { const s = resultsSurvey; setResultsView(null); startEdit(s); }}>설문 편집</ActionButton>}
+              <ActionButton full tone="soft" icon={<Download />} onClick={() => downloadCsv(resultsView.survey.id)}>응답 CSV 내려받기</ActionButton>
+              {resultsSurvey && <ActionButton full tone="danger" icon={<Trash2 />} onClick={() => setConfirmDel(resultsSurvey)}>삭제</ActionButton>}
+            </ManageSection>
+          </>
+        )}
+      </SideDrawer>
+
+      {confirmDel && (
+        <ConfirmModal
+          title={`'${confirmDel.title}' 삭제`}
+          body={`응답 ${confirmDel.response_count ?? 0}건이 함께 지워지고 주소(/${publicSlug(confirmDel)})는 회수됩니다. 되돌릴 수 없습니다.`}
+          okLabel="삭제" okTone="danger" icon={<Trash2 />}
+          busy={deleting} onCancel={() => setConfirmDel(null)} onOk={() => handleDelete(confirmDel)}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -784,18 +755,18 @@ function QuestionEditor({ q, idx, total, onChange, onRemove, onMove }: QuestionE
     <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/40">
       <div className="flex items-center gap-2 mb-2">
         <span className="text-[10px] font-bold text-brand-600">Q{idx + 1}</span>
-        <Chip size="sm" variant="flat" className="text-[9px] h-4 px-1.5">{QUESTION_TYPE_LABEL[q.type]}</Chip>
+        <StatusBadge>{QUESTION_TYPE_LABEL[q.type]}</StatusBadge>
         <div className="flex-1" />
-        <Tooltip content="문항 안내문 입력" delay={200}>
+        <Tooltip content="문항 안내문 입력">
           <button type="button"
             onClick={() => setShowDesc(!showDesc)}
             className={`text-[9px] font-bold px-2 py-1 rounded-lg transition-colors ${showDesc ? 'bg-brand-100 text-brand-600' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>
             {showDesc ? '안내 숨기기' : '+ 안내문'}
           </button>
         </Tooltip>
-        <Button size="sm" variant="light" isIconOnly className="w-6 h-6 min-w-0" onClick={() => onMove(-1)} isDisabled={idx === 0}><ArrowUp className="w-3 h-3" /></Button>
-        <Button size="sm" variant="light" isIconOnly className="w-6 h-6 min-w-0" onClick={() => onMove(1)} isDisabled={idx === total - 1}><ArrowDown className="w-3 h-3" /></Button>
-        <Button size="sm" variant="light" color="danger" isIconOnly className="w-6 h-6 min-w-0" onClick={onRemove}><Trash2 className="w-3 h-3" /></Button>
+        <IconAction tip="위로 옮기기" onClick={() => onMove(-1)} disabled={idx === 0}><ArrowUp /></IconAction>
+        <IconAction tip="아래로 옮기기" onClick={() => onMove(1)} disabled={idx === total - 1}><ArrowDown /></IconAction>
+        <IconAction tip="문항 삭제" tone="danger" onClick={onRemove}><Trash2 /></IconAction>
       </div>
 
       {q.type === 'media' ? (
@@ -874,7 +845,6 @@ interface ResultsPanelProps {
   setTab: (t: 'summary' | 'byQuestion' | 'individual') => void;
   idx: number;
   setIdx: (n: number) => void;
-  onClose: () => void;
 }
 
 function answerToString(q: Question, v: any): string {
@@ -884,7 +854,7 @@ function answerToString(q: Question, v: any): string {
   return String(v);
 }
 
-function ResultsPanel({ data, tab, setTab, idx, setIdx, onClose }: ResultsPanelProps) {
+function ResultsPanel({ data, tab, setTab, idx, setIdx }: ResultsPanelProps) {
   const { survey, responses } = data;
   const questions: Question[] = survey.survey_config.questions || [];
   const answerableQuestions = questions.filter((q: Question) => q.type !== 'media');
@@ -927,31 +897,15 @@ function ResultsPanel({ data, tab, setTab, idx, setIdx, onClose }: ResultsPanelP
   const current = responses[idx];
 
   return (
-    <div id="survey-results-panel" className="mt-6 bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden">
-      <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-        <div>
-          <h3 className="font-bold text-base text-slate-800">{survey.title} — 응답 결과</h3>
-          <p className="text-[11px] text-slate-400 mt-0.5">총 {total}건</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Tooltip content="전체 응답을 한글 CSV(UTF-8)로 다운로드" delay={200}>
-            <Button size="sm" variant="flat" startContent={<Download className="w-3.5 h-3.5" />}
-              onClick={() => window.open(`/api/surveys/${survey.id}/responses.csv`, '_blank')}>
-              CSV 다운로드
-            </Button>
-          </Tooltip>
-          <Button size="sm" variant="light" isIconOnly onClick={onClose}><X className="w-4 h-4" /></Button>
-        </div>
-      </div>
-
-      <div className="px-5 pt-3 border-b border-slate-100">
+    <div className="overflow-hidden rounded-xl border border-slate-200">
+      <div className="border-b border-slate-100 bg-slate-50 px-3 pt-2">
         <div className="flex gap-1">
           {[
             { k: 'summary', label: '통계', tip: '응답 분포 그래프' },
             { k: 'byQuestion', label: '문항별 응답', tip: '질문별 전체 답변 목록' },
             { k: 'individual', label: '개별 응답', tip: '응답자 1명씩 순서 보기' },
           ].map(t => (
-            <Tooltip key={t.k} content={t.tip} delay={200}>
+            <Tooltip key={t.k} content={t.tip}>
               <button
                 onClick={() => setTab(t.k as any)}
                 className={`px-4 py-2 text-xs font-bold rounded-t-lg border-b-2 transition-colors ${
@@ -968,9 +922,9 @@ function ResultsPanel({ data, tab, setTab, idx, setIdx, onClose }: ResultsPanelP
       </div>
 
       {total === 0 ? (
-        <div className="text-center py-16 text-xs text-slate-400">아직 응답이 없습니다.</div>
+        <div className="py-16 text-center text-sm text-slate-500">아직 응답이 없습니다.</div>
       ) : (
-        <div className="p-5 max-h-[640px] overflow-y-auto">
+        <div className="p-4">
           {tab === 'summary' && (
             <div className="space-y-3">
               <div className="grid grid-cols-3 gap-3 mb-4">
@@ -984,7 +938,7 @@ function ResultsPanel({ data, tab, setTab, idx, setIdx, onClose }: ResultsPanelP
                 </div>
                 <div className="bg-purple-50 rounded-xl p-4 text-center">
                   <div className="text-2xl font-extrabold text-purple-700">
-                    {total > 0 ? formatDate(responses[0].submitted_at).split(' ')[0] : '-'}
+                    {total > 0 ? fmtDate(responses[0].submitted_at) : '-'}
                   </div>
                   <div className="text-[11px] text-purple-600 font-bold mt-1">최근 응답</div>
                 </div>
@@ -1024,14 +978,14 @@ function ResultsPanel({ data, tab, setTab, idx, setIdx, onClose }: ResultsPanelP
                 <div key={q.id} className="border border-slate-100 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
                     <div className="font-bold text-slate-800 text-sm">{qi + 1}. {q.label}</div>
-                    <Chip size="sm" variant="flat" className="text-[10px] h-5 px-2">{QUESTION_TYPE_LABEL[q.type]}</Chip>
+                    <StatusBadge>{QUESTION_TYPE_LABEL[q.type]}</StatusBadge>
                   </div>
                   <div className="space-y-1.5 max-h-64 overflow-y-auto">
                     {responses.map(r => {
                       const s = answerToString(q, r.answers[q.id]);
                       return (
                         <div key={r.id} className="flex items-start gap-3 text-xs py-1.5 px-2 rounded-lg hover:bg-slate-50">
-                          <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap pt-0.5">{formatDate(r.submitted_at)}</span>
+                          <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap pt-0.5">{fmtDate(r.submitted_at)}</span>
                           <span className={`flex-1 ${s ? 'text-slate-700' : 'text-slate-300 italic'}`}>{s || '(무응답)'}</span>
                         </div>
                       );
@@ -1045,12 +999,12 @@ function ResultsPanel({ data, tab, setTab, idx, setIdx, onClose }: ResultsPanelP
           {tab === 'individual' && current && (
             <div>
               <div className="flex items-center justify-between mb-4 bg-slate-50 rounded-xl p-3">
-                <Button size="sm" variant="flat" isDisabled={idx <= 0} onClick={() => setIdx(Math.max(0, idx - 1))}>← 이전</Button>
+                <ActionButton size="sm" tone="soft" disabled={idx <= 0} onClick={() => setIdx(Math.max(0, idx - 1))}>← 이전</ActionButton>
                 <div className="text-center">
                   <div className="text-sm font-bold text-slate-800">응답 #{idx + 1} / {total}</div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">제출: {formatDate(current.submitted_at)}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">제출: {fmtDate(current.submitted_at)}</div>
                 </div>
-                <Button size="sm" variant="flat" isDisabled={idx >= total - 1} onClick={() => setIdx(Math.min(total - 1, idx + 1))}>다음 →</Button>
+                <ActionButton size="sm" tone="soft" disabled={idx >= total - 1} onClick={() => setIdx(Math.min(total - 1, idx + 1))}>다음 →</ActionButton>
               </div>
               <div className="space-y-3">
                 {answerableQuestions.map((q, qi) => {

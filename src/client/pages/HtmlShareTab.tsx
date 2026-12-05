@@ -1,15 +1,20 @@
 // src/client/pages/HtmlShareTab.tsx
-// HTML 공유: 대시보드 목록(요약 카드 + 올리기 + 표 + 드로어). 구성은 PagesTab 과 같다.
+// HTML 공유: 대시보드 목록(요약 카드 + 올리기 + 표 + 우측 패널). 화면 틀은 다른 세 탭과 같다(components/dash-ui).
 // 서버: /api/html-shares (docs/html-share-plan.md)
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Card, CardContent, Input, Tooltip, Chip } from '@heroui/react';
+import { Input } from '@heroui/react';
 import {
   FileCode2, Upload, Copy, ExternalLink, Trash2, Eye, Cloud, CloudOff,
   QrCode, BarChart3, Check, TrendingUp, History, RotateCcw, FileUp,
   Terminal, KeyRound, Download, ChevronDown,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { fmtDate, SummaryCard, StatsBarChart, QrDrawer } from './PagesTab';
+import {
+  fmtDate, SummaryCard, SummaryGrid, SectionCard, EmptyState, DataTable, TD, SlugCell, TitleCell, ActionsCell,
+  IconAction, StatusBadge, ActionButton, SideDrawer, SlugLine, InfoBox, InfoRow, InfoLink, DrawerSection,
+  ManageSection, Spinner, StatsBarChart, QrDrawer, ConfirmModal,
+} from '../components/dash-ui';
+import { getJson, peekJson } from '../components/api-cache';
 
 interface ShareItem {
   id: number;
@@ -60,8 +65,9 @@ async function readTitle(file: File): Promise<string> {
 }
 
 export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Props) {
-  const [shares, setShares] = useState<ShareItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  // 홈·이전 방문에서 받아 둔 목록을 먼저 보여 주고 뒤에서 새로 받는다 (components/api-cache)
+  const [shares, setShares] = useState<ShareItem[]>(() => peekJson('/api/html-shares', getHeaders())?.shares ?? []);
+  const [loading, setLoading] = useState(() => !peekJson('/api/html-shares', getHeaders()));
 
   // 올리기
   const [file, setFile] = useState<File | null>(null);
@@ -91,11 +97,9 @@ export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Pr
     return h;
   };
 
-  const fetchShares = async () => {
-    setLoading(true);
+  const fetchShares = async (maxAge = 0) => {
     try {
-      const res = await fetch('/api/html-shares', { headers: getHeaders() });
-      const data = await res.json();
+      const data = await getJson('/api/html-shares', getHeaders(), { maxAge });
       if (data.success) {
         setShares(data.shares);
         setDrawer((prev) => (prev ? data.shares.find((s: ShareItem) => s.id === prev.id) ?? null : prev));
@@ -103,7 +107,7 @@ export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Pr
     } catch (e: any) { setError('네트워크 오류: ' + e.message); }
     finally { setLoading(false); }
   };
-  useEffect(() => { fetchShares(); }, []);
+  useEffect(() => { fetchShares(3000); }, []);
 
   const checkFile = (f: File): string | null => {
     if (!/\.html?$/i.test(f.name)) return '.html 파일을 올려 주세요.';
@@ -218,158 +222,103 @@ export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Pr
   const publishedCount = shares.filter((s) => s.is_public === 1 && s.blocked === 0).length;
 
   return (
-    <div className="space-y-4">
-      {/* 요약 카드 */}
-      <div className="grid grid-cols-3 gap-4">
-        <SummaryCard icon={<FileCode2 className="w-5 h-5" />} tone="blue" value={`${shares.length}개`} label="올린 파일" />
-        <SummaryCard icon={<BarChart3 className="w-5 h-5" />} tone="emerald" value={`${totalClicks}회`} label="누적 접속 수" />
-        <SummaryCard icon={<Cloud className="w-5 h-5" />} tone="purple" value={`${publishedCount}개`} label="게시 중" />
-      </div>
+    <div className="space-y-6">
+      <SummaryGrid>
+        <SummaryCard icon={<FileCode2 />} tone="blue" value={`${shares.length}개`} label="올린 파일" />
+        <SummaryCard icon={<BarChart3 />} tone="emerald" value={`${totalClicks}회`} label="누적 접속 수" />
+        <SummaryCard icon={<Cloud />} tone="purple" value={`${publishedCount}개`} label="게시 중" />
+      </SummaryGrid>
 
       {/* 올리기 */}
-      <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-        <CardContent className="p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <FileUp className="w-4 h-4 text-blue-500" />
-            <span className="font-bold text-slate-800 text-sm">HTML 파일 올리기</span>
-          </div>
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => fileInputRef.current?.click()}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click(); }}
-            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => { e.preventDefault(); setDragOver(false); pickFile(e.dataTransfer.files?.[0]); }}
-            className={`mb-3 flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${dragOver ? 'border-blue-400 bg-blue-50/60' : file ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 hover:border-blue-300 hover:bg-slate-50'}`}
-          >
-            <Upload className={`w-6 h-6 ${file ? 'text-emerald-500' : 'text-slate-300'}`} />
-            {file ? (
-              <p className="text-sm font-semibold text-slate-700">{file.name} <span className="font-normal text-slate-400">({fmtSize(file.size)})</span></p>
-            ) : (
-              <p className="text-sm text-slate-500">여기에 .html 파일을 끌어 놓거나 눌러서 고르세요</p>
-            )}
-            <p className="text-[11px] text-slate-400">파일 하나에 2MB까지. 다른 파일(이미지·스크립트)은 파일 안에 넣거나 CDN 주소로 연결해 주세요.</p>
-          </div>
-          <input ref={fileInputRef} type="file" accept=".html,.htm,text/html" className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+      <SectionCard icon={<FileUp />} title="HTML 파일 올리기"
+        hint={<>게시하면 <strong>dgedu.link/주소</strong>로 공개됩니다. 파일은 에듀링크와 분리된 곳(u.dgedu.link)에서 실행되어 로그인 정보에 접근할 수 없습니다.</>}>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => fileInputRef.current?.click()}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click(); }}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); pickFile(e.dataTransfer.files?.[0]); }}
+          className={`mb-3 flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${dragOver ? 'border-brand-400 bg-brand-50/60' : file ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 hover:border-brand-300 hover:bg-slate-50'}`}
+        >
+          <Upload className={`size-6 ${file ? 'text-emerald-500' : 'text-slate-300'}`} />
+          {file ? (
+            <p className="text-sm font-semibold text-slate-700">{file.name} <span className="font-normal text-slate-400">({fmtSize(file.size)})</span></p>
+          ) : (
+            <p className="text-sm text-slate-500">여기에 .html 파일을 끌어 놓거나 눌러서 고르세요</p>
+          )}
+          <p className="text-xs text-slate-400">파일 하나에 2MB까지. 다른 파일(이미지·스크립트)은 파일 안에 넣거나 CDN 주소로 연결해 주세요.</p>
+        </div>
+        <input ref={fileInputRef} type="file" accept=".html,.htm,text/html" className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
 
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
-            <Input size="sm" placeholder="제목 (비우면 파일의 <title>)" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
-            <Input size="sm" placeholder="원하는 주소 (선택, 비우면 자동)" value={newSlug} onChange={(e) => setNewSlug(e.target.value)}
-              startContent={<span className="text-xs text-slate-400">/</span>} />
-            <Button size="sm" color="primary" onClick={upload} isLoading={uploading} isDisabled={!file}
-              startContent={!uploading ? <Upload className="w-4 h-4" /> : undefined}>올리기</Button>
-          </div>
-          <label className="mt-2 flex items-center gap-2 text-[11px] text-slate-500 select-none">
-            <input type="checkbox" checked={publishNow} onChange={(e) => setPublishNow(e.target.checked)} className="w-3.5 h-3.5 rounded" />
-            올리면 바로 게시 (끄면 미리 보고 나중에 게시)
-          </label>
-          <p className="text-[11px] text-slate-400 mt-1">
-            게시하면 <strong>dgedu.link/주소</strong>로 공개됩니다. 파일은 에듀링크와 분리된 곳(u.dgedu.link)에서 실행되어 로그인 정보에 접근할 수 없습니다.
-          </p>
-        </CardContent>
-      </Card>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
+          <Input placeholder="제목 (비우면 파일의 <title>)" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
+          <Input placeholder="원하는 주소 (선택, 비우면 자동)" value={newSlug} onChange={(e) => setNewSlug(e.target.value)} className="font-mono" />
+          <ActionButton tone="primary" icon={<Upload />} onClick={upload} loading={uploading} disabled={!file}>올리기</ActionButton>
+        </div>
+        <label className="mt-2 flex select-none items-center gap-2 text-xs text-slate-600">
+          <input type="checkbox" checked={publishNow} onChange={(e) => setPublishNow(e.target.checked)} className="size-3.5 rounded" />
+          올리면 바로 게시 (끄면 미리 보고 나중에 게시)
+        </label>
+      </SectionCard>
 
       {/* 올리는 방법 안내: 화면 / 명령(API 키) */}
       <CliGuide />
 
       {/* 목록 */}
-      <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-        <CardContent className="p-0">
-          <div className="px-4 py-3 border-b border-slate-100">
-            <h3 className="font-bold text-slate-800 text-sm">올린 파일 목록</h3>
-          </div>
-          {loading ? (
-            <p className="text-sm text-slate-400 text-center py-10">불러오는 중...</p>
-          ) : shares.length === 0 ? (
-            <p className="text-sm text-slate-400 text-center py-10">아직 올린 파일이 없습니다. 위에서 HTML 파일을 올려 보세요.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50/80 border-b border-slate-100 text-slate-500 font-bold">
-                    <th className="text-left p-3 pl-5 whitespace-nowrap">슬러그</th>
-                    <th className="text-left p-3 whitespace-nowrap">제목 / 공개 주소</th>
-                    <th className="text-left p-3 whitespace-nowrap">판 · 크기</th>
-                    <th className="text-left p-3 whitespace-nowrap">클릭</th>
-                    <th className="text-left p-3 whitespace-nowrap">수정일</th>
-                    <th className="text-left p-3 whitespace-nowrap">상태</th>
-                    <th className="text-right p-3 pr-4 whitespace-nowrap">작업</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-50">
-                  {shares.map((s) => {
-                    const openUrl = openUrlOf(s);
-                    const isCopied = copiedId === s.id;
-                    const live = s.is_public === 1 && s.blocked === 0;
-                    return (
-                      <tr key={s.id} className="hover:bg-slate-50/60 transition-colors">
-                        <td className="p-3 pl-5 align-middle">
-                          <div className="font-mono font-bold text-slate-800 text-[11px]">/{s.base_slug || s.slug}</div>
-                          {s.custom_slug && <div className="font-mono text-[10px] text-blue-500 mt-0.5">/{s.custom_slug}</div>}
-                        </td>
-                        <td className="p-3 align-middle max-w-xs">
-                          <div className="font-semibold text-slate-700 truncate max-w-[240px]" title={s.title}>{s.title}</div>
-                          <a href={openUrl} target="_blank" rel="noopener noreferrer"
-                            className="font-mono text-[10px] text-slate-400 truncate max-w-[240px] mt-0.5 block hover:text-blue-500 hover:underline" title={openUrl}>
-                            {openUrl}
-                          </a>
-                        </td>
-                        <td className="p-3 align-middle whitespace-nowrap">
-                          <span className="font-bold text-slate-700">{s.current_version}번째</span>
-                          <span className="text-slate-400 ml-1">· {fmtSize(s.size)}</span>
-                        </td>
-                        <td className="p-3 align-middle whitespace-nowrap">
-                          <span className="font-extrabold text-slate-800">{s.click_count ?? 0}</span>
-                          <span className="text-slate-400 ml-0.5">회</span>
-                        </td>
-                        <td className="p-3 align-middle whitespace-nowrap text-slate-400">{fmtDate(s.updated_at)}</td>
-                        <td className="p-3 align-middle whitespace-nowrap">
-                          <StatusChip s={s} />
-                        </td>
-                        <td className="p-3 pr-4 align-middle">
-                          <div className="flex items-center justify-end gap-1">
-                            <IconBtn tip={isCopied ? '복사됨' : '주소 복사'} color={isCopied ? 'success' : 'default'} onClick={() => copyLink(s)}>
-                              {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                            </IconBtn>
-                            <IconBtn tip={live ? '새 탭에서 열기' : '미리보기 (다른 사람은 볼 수 없음)'} onClick={() => (live ? window.open(openUrl, '_blank') : openPreview(s))}>
-                              {live ? <ExternalLink className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                            </IconBtn>
-                            <IconBtn tip="QR 코드 보기 및 PNG 저장" color="secondary" onClick={() => setQrTarget(s)}>
-                              <QrCode className="w-3 h-3" />
-                            </IconBtn>
-                            <IconBtn tip="접속 통계 및 관리 (주소 바꾸기·판 기록)" color="primary" onClick={() => setDrawer(s)}>
-                              <TrendingUp className="w-3 h-3" />
-                            </IconBtn>
-                            <IconBtn tip="새 파일로 바꾸기 (주소는 그대로)" onClick={() => startReplace(s)} loading={replacingId === s.id}>
-                              <FileUp className="w-3 h-3" />
-                            </IconBtn>
-                            {s.is_public === 1 ? (
-                              <IconBtn tip="게시 해제 (주소로 들어오면 '게시되지 않음' 안내)" color="warning" onClick={() => setConfirmUnpub(s)}>
-                                <CloudOff className="w-3 h-3" />
-                              </IconBtn>
-                            ) : (
-                              <IconBtn tip="게시 (dgedu.link 주소로 공개)" color="success" onClick={() => publish(s)} disabled={s.blocked === 1}>
-                                <Cloud className="w-3 h-3" />
-                              </IconBtn>
-                            )}
-                            <IconBtn tip="영구 삭제" color="danger" onClick={() => setConfirmDel(s)}>
-                              <Trash2 className="w-3 h-3" />
-                            </IconBtn>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <SectionCard icon={<FileCode2 />} title="올린 파일 목록" count={shares.length} bodyClassName="">
+        {loading || shares.length === 0 ? (
+          <EmptyState loading={loading} icon={<FileCode2 />} text="아직 올린 파일이 없습니다. 위에서 HTML 파일을 올려 보세요." />
+        ) : (
+          <DataTable head={['슬러그', '제목 / 공개 주소', '클릭', '고친 날', '상태', '작업']}>
+            {shares.map((s) => {
+              const openUrl = openUrlOf(s);
+              const isCopied = copiedId === s.id;
+              const live = s.is_public === 1 && s.blocked === 0;
+              return (
+                <tr key={s.id} className="transition-colors hover:bg-slate-50/60">
+                  <td className={TD}><SlugCell base={s.base_slug || s.slug} custom={s.custom_slug} /></td>
+                  <td className={TD}><TitleCell title={s.title} url={openUrl} /></td>
+                  <td className={`${TD} whitespace-nowrap`}>
+                    <span className="font-extrabold text-slate-800">{s.click_count ?? 0}</span><span className="ml-0.5 text-slate-400">회</span>
+                  </td>
+                  <td className={`${TD} whitespace-nowrap text-slate-500`}>
+                    {fmtDate(s.updated_at)}
+                    <div className="mt-0.5 text-[11px] text-slate-400">{s.current_version}번째 판 · {fmtSize(s.size)}</div>
+                  </td>
+                  <td className={TD}><StatusCell s={s} /></td>
+                  <td className={TD}>
+                    <ActionsCell>
+                      <IconAction tip={isCopied ? '복사했습니다' : '주소 복사'} tone={isCopied ? 'success' : 'default'} onClick={() => copyLink(s)}>
+                        {isCopied ? <Check /> : <Copy />}
+                      </IconAction>
+                      <IconAction tip={live ? '새 탭에서 열기' : '미리보기 (다른 사람은 볼 수 없음)'} onClick={() => (live ? window.open(openUrl, '_blank') : openPreview(s))}>
+                        {live ? <ExternalLink /> : <Eye />}
+                      </IconAction>
+                      <IconAction tip="QR 코드 보기·PNG 저장" tone="violet" onClick={() => setQrTarget(s)}><QrCode /></IconAction>
+                      <IconAction tip="접속 통계·관리 (제목·주소 바꾸기, 판 기록)" tone="brand" onClick={() => setDrawer(s)}><TrendingUp /></IconAction>
+                      <IconAction tip="새 파일로 바꾸기 (주소는 그대로)" onClick={() => startReplace(s)} loading={replacingId === s.id}><FileUp /></IconAction>
+                      {s.is_public === 1 ? (
+                        <IconAction tip="게시 해제 (주소로 들어오면 '게시되지 않음' 안내)" tone="warning" onClick={() => setConfirmUnpub(s)}><CloudOff /></IconAction>
+                      ) : (
+                        <IconAction tip={s.blocked === 1 ? '관리자가 공개를 중지해 게시할 수 없습니다' : '게시 (dgedu.link 주소로 공개)'} tone="success" onClick={() => publish(s)} disabled={s.blocked === 1}><Cloud /></IconAction>
+                      )}
+                      <IconAction tip="삭제 (되돌릴 수 없음)" tone="danger" onClick={() => setConfirmDel(s)}><Trash2 /></IconAction>
+                    </ActionsCell>
+                  </td>
+                </tr>
+              );
+            })}
+          </DataTable>
+        )}
+      </SectionCard>
       <input ref={replaceInputRef} type="file" accept=".html,.htm,text/html" className="hidden" onChange={(e) => replaceFile(e.target.files?.[0])} />
 
-      <QrDrawer site={qrTarget} onClose={() => setQrTarget(null)} />
+      <QrDrawer
+        target={qrTarget && { ...qrTarget, countLabel: '누적 클릭', count: qrTarget.click_count ?? 0 }}
+        onClose={() => setQrTarget(null)}
+      />
 
       <ShareDrawer
         share={drawer}
@@ -377,7 +326,7 @@ export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Pr
         getHeaders={getHeaders}
         setError={setError}
         setSuccessMsg={setSuccessMsg}
-        onChanged={fetchShares}
+        onChanged={() => fetchShares()}
         onPatch={patch}
         onPreview={openPreview}
         onPublish={publish}
@@ -390,7 +339,7 @@ export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Pr
         <ConfirmModal
           title={`'${confirmUnpub.title}' 게시 해제`}
           body={`주소(/${publicSlug(confirmUnpub)})로 들어오면 '게시되지 않은 파일입니다' 안내가 나옵니다. 파일과 주소는 그대로 두므로 다시 게시하면 바로 공개됩니다.`}
-          okLabel="게시 해제" okColor="warning" icon={<CloudOff className="w-4 h-4" />}
+          okLabel="게시 해제" okTone="warning" icon={<CloudOff />}
           busy={busy} onCancel={() => setConfirmUnpub(null)} onOk={() => unpublish(confirmUnpub)}
         />
       )}
@@ -398,7 +347,7 @@ export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Pr
         <ConfirmModal
           title={`'${confirmDel.title}' 삭제`}
           body={`올린 파일과 지난 판이 모두 지워지고 주소(/${publicSlug(confirmDel)})는 회수됩니다. 되돌릴 수 없습니다.`}
-          okLabel="삭제" okColor="danger" icon={<Trash2 className="w-4 h-4" />}
+          okLabel="삭제" okTone="danger" icon={<Trash2 />}
           busy={busy} onCancel={() => setConfirmDel(null)} onOk={() => remove(confirmDel)}
         />
       )}
@@ -406,45 +355,11 @@ export default function HtmlShareTab({ getHeaders, setSuccessMsg, setError }: Pr
   );
 }
 
-function StatusChip({ s }: { s: ShareItem }) {
-  if (s.blocked === 1) return <Chip size="sm" color="danger" variant="flat" className="px-1.5 h-4 text-[9px] font-bold">공개 중지됨</Chip>;
-  return (
-    <Chip size="sm" color={s.is_public === 1 ? 'secondary' : 'warning'} variant="flat" className="px-1.5 h-4 text-[9px] font-bold">
-      {s.is_public === 1 ? '게시 중' : '미게시'}
-    </Chip>
-  );
-}
-
-function IconBtn({ tip, color = 'default', onClick, children, loading, disabled }: {
-  tip: string; color?: 'default' | 'primary' | 'secondary' | 'success' | 'warning' | 'danger';
-  onClick: () => void; children: React.ReactNode; loading?: boolean; disabled?: boolean;
-}) {
-  return (
-    <Tooltip content={tip} delay={200}>
-      <Button size="sm" variant="flat" color={color} isIconOnly onClick={onClick} isLoading={loading} isDisabled={disabled}
-        aria-label={tip} className="rounded-lg w-7 h-7 min-w-0 p-0">
-        {children}
-      </Button>
-    </Tooltip>
-  );
-}
-
-function ConfirmModal({ title, body, okLabel, okColor, icon, busy, onCancel, onOk }: {
-  title: string; body: string; okLabel: string; okColor: 'warning' | 'danger'; icon: React.ReactNode;
-  busy: boolean; onCancel: () => void; onOk: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-[60] bg-black/30 flex items-center justify-center p-4" onClick={() => !busy && onCancel()}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-5" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-bold text-slate-800 mb-2">{title}</h3>
-        <p className="text-sm text-slate-500 mb-4">{body}</p>
-        <div className="flex justify-end gap-2">
-          <Button size="sm" variant="light" onClick={onCancel} isDisabled={busy}>닫기</Button>
-          <Button size="sm" color={okColor} isLoading={busy} onClick={onOk} startContent={!busy ? icon : undefined}>{okLabel}</Button>
-        </div>
-      </div>
-    </div>
-  );
+function StatusCell({ s }: { s: ShareItem }) {
+  if (s.blocked === 1) return <StatusBadge tone="danger" tip={s.blocked_reason ? `사유: ${s.blocked_reason}` : '관리자가 공개를 중지했습니다'}>공개 중지됨</StatusBadge>;
+  return s.is_public === 1
+    ? <StatusBadge tone="success">게시 중</StatusBadge>
+    : <StatusBadge tone="warning" tip="미리 보고 게시하면 공개됩니다">미게시</StatusBadge>;
 }
 
 // 접속 통계 + 관리 드로어 (주소 바꾸기·제목·판 기록·게시)
@@ -483,7 +398,7 @@ function ShareDrawer({
     (async () => {
       try {
         const [st, dt] = await Promise.all([
-          fetch(`/api/links/${share.url_id}/stats`, { headers: getHeaders() }).then((r) => r.json()),
+          getJson(`/api/links/${share.url_id}/stats`, getHeaders(), { maxAge: 60_000 }),
           fetch(`/api/html-shares/${share.id}`, { headers: getHeaders() }).then((r) => r.json()),
         ]);
         setStats(st.success ? st.daily_clicks : []);
@@ -530,123 +445,91 @@ function ShareDrawer({
   const openUrl = share ? openUrlOf(share) : '';
 
   return (
-    <div className={`fixed inset-0 z-50 overflow-hidden transition-all duration-300 ${open ? 'visible pointer-events-auto' : 'invisible pointer-events-none'}`}>
-      <div className={`absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0'}`} onClick={onClose} />
-      <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-        <div className={`w-screen max-w-md bg-white border-l border-slate-200 shadow-2xl flex flex-col transition-transform duration-300 transform ${open ? 'translate-x-0' : 'translate-x-full'}`}>
-          {share && (
-            <div className="h-full flex flex-col">
-              <div className="p-6 border-b border-slate-100 flex items-center justify-between flex-shrink-0">
-                <div className="space-y-0.5 min-w-0">
-                  <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                    접속 통계 및 관리
-                  </h3>
-                  <p className="text-[10px] text-blue-600 font-bold font-mono truncate">
-                    dgedu.link/{share.base_slug || share.slug}
-                    {share.custom_slug && <span className="text-slate-400 font-normal"> · /{share.custom_slug}</span>}
-                  </p>
-                </div>
-                <Button size="sm" variant="light" isIconOnly onClick={onClose} aria-label="패널 닫기"
-                  className="rounded-lg w-7 h-7 min-w-0 p-0 text-slate-400 flex-shrink-0 ml-2">✕</Button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                {share.blocked === 1 && (
-                  <div className="rounded-xl bg-rose-50 border border-rose-100 p-3 text-xs text-rose-700">
-                    관리자가 이 파일의 공개를 중지했습니다.{share.blocked_reason ? ` (사유: ${share.blocked_reason})` : ''}
-                  </div>
-                )}
-
-                {/* 기본 정보 + 제목·주소 바꾸기 */}
-                <div className="bg-slate-50 rounded-xl p-4 space-y-3 text-xs">
-                  <div className="space-y-1">
-                    <span className="text-slate-400 font-bold">제목</span>
-                    <Input size="sm" value={title} onChange={(e) => setTitle(e.target.value)} />
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-slate-400 font-bold">원하는 주소</span>
-                    <div className="flex gap-2">
-                      <Input size="sm" value={slug} placeholder={`비우면 /${share.base_slug}`} className="flex-1 font-mono"
-                        onChange={(e) => { setSlug(e.target.value); setSlugState('idle'); setSlugMsg(''); }}
-                        startContent={<span className="text-slate-400 text-xs">/</span>}
-                        color={slugState === 'ok' ? 'success' : slugState === 'bad' ? 'danger' : 'default'} />
-                      <Button size="sm" variant="flat" onClick={checkSlug} isDisabled={!slug.trim() || slug.trim() === share.custom_slug} isLoading={slugState === 'checking'}>중복 확인</Button>
-                    </div>
-                    {slugMsg && <p className={`text-[10px] font-semibold ${slugState === 'ok' ? 'text-emerald-600' : 'text-red-500'}`}>{slugMsg}</p>}
-                    <p className="text-[10px] text-slate-400">기본 주소(/{share.base_slug})는 그대로 남아 두 주소 모두로 들어올 수 있습니다.</p>
-                  </div>
-                  <Button size="sm" color="primary" className="w-full" isDisabled={!dirty || slugState === 'bad'} isLoading={saving} onClick={save}>저장</Button>
-                  <div className="flex items-start justify-between gap-3 pt-2 border-t border-slate-100">
-                    <span className="text-slate-400 font-bold flex-shrink-0">공개 주소</span>
-                    <a href={openUrl} target="_blank" rel="noopener noreferrer" className="text-blue-600 font-mono text-[10px] text-right break-all hover:underline max-w-[240px]">{openUrl}</a>
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-400 font-bold">처음 올린 날</span>
-                    <span className="text-slate-600 font-semibold">{fmtDate(share.created_at)}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-100">
-                    <span className="text-slate-500 font-bold flex items-center gap-1.5"><BarChart3 className="w-3.5 h-3.5 text-blue-500" />누적 클릭</span>
-                    <span className="text-slate-800 font-extrabold text-lg">{share.click_count ?? 0}<span className="text-xs font-normal text-slate-400 ml-1">회</span></span>
-                  </div>
-                </div>
-
-                {/* 접속 그래프 */}
-                <div className="space-y-3">
-                  <h4 className="font-bold text-sm text-slate-800">최근 30일 일별 접속 현황</h4>
-                  {stats === null ? (
-                    <div className="flex items-center justify-center py-14">
-                      <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  ) : <StatsBarChart dailyClicks={stats} />}
-                </div>
-
-                {/* 판 기록 */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-bold text-sm text-slate-800 flex items-center gap-1.5"><History className="w-4 h-4 text-slate-400" />판 기록</h4>
-                    <Button size="sm" variant="flat" startContent={<FileUp className="w-3.5 h-3.5" />} onClick={() => onReplace(share)}>새 파일로 바꾸기</Button>
-                  </div>
-                  <p className="text-[10px] text-slate-400">최근 5개 판을 보관합니다. 되돌리면 그 판이 바로 공개 주소에 나옵니다.</p>
-                  <ul className="divide-y divide-slate-100 rounded-xl border border-slate-100">
-                    {versions.map((v) => {
-                      const current = v.version === share.current_version;
-                      return (
-                        <li key={v.version} className="flex items-center gap-2 px-3 py-2 text-xs">
-                          <span className={`font-bold ${current ? 'text-blue-600' : 'text-slate-600'}`}>{v.version}번째</span>
-                          {current && <Chip size="sm" color="primary" variant="flat" className="h-4 px-1 text-[9px] font-bold">지금 공개</Chip>}
-                          <span className="text-slate-400 truncate min-w-0 flex-1" title={v.file_name || ''}>{fmtDate(v.created_at)} · {fmtSize(v.size)}</span>
-                          <Tooltip content="미리보기 (다른 사람은 볼 수 없음)" delay={200}>
-                            <Button size="sm" variant="light" isIconOnly aria-label="미리보기" className="w-6 h-6 min-w-0" onClick={() => onPreview(share, v.version)}><Eye className="w-3 h-3" /></Button>
-                          </Tooltip>
-                          {!current && (
-                            <Tooltip content="이 판으로 되돌리기" delay={200}>
-                              <Button size="sm" variant="light" isIconOnly aria-label="이 판으로 되돌리기" className="w-6 h-6 min-w-0" onClick={() => restore(v.version)}><RotateCcw className="w-3 h-3" /></Button>
-                            </Tooltip>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-
-                {/* 게시·삭제 */}
-                <div className="pt-4 border-t border-slate-100 space-y-2">
-                  <h4 className="font-bold text-xs text-slate-400 mb-2 uppercase tracking-wider">게시</h4>
-                  {share.is_public === 1 ? (
-                    <Button className="w-full" variant="flat" color="warning" startContent={<CloudOff className="w-4 h-4" />} onClick={() => onUnpublish(share)}>게시 해제</Button>
-                  ) : (
-                    <Button className="w-full" variant="flat" color="success" startContent={<Cloud className="w-4 h-4" />} onClick={() => onPublish(share)} isDisabled={share.blocked === 1}>게시</Button>
-                  )}
-                  <Button className="w-full" variant="flat" startContent={<Eye className="w-4 h-4" />} onClick={() => onPreview(share)}>미리보기 (다른 사람은 볼 수 없음)</Button>
-                  <Button className="w-full" variant="light" color="danger" startContent={<Trash2 className="w-4 h-4" />} onClick={() => onDelete(share)}>삭제</Button>
-                </div>
-              </div>
+    <SideDrawer
+      open={open}
+      onClose={onClose}
+      icon={<TrendingUp />}
+      title="접속 통계 및 관리"
+      subtitle={share && <SlugLine base={share.base_slug || share.slug} custom={share.custom_slug} />}
+    >
+      {share && (
+        <>
+          {share.blocked === 1 && (
+            <div className="rounded-xl border border-rose-100 bg-rose-50 p-3 text-xs text-rose-700">
+              관리자가 이 파일의 공개를 중지했습니다.{share.blocked_reason ? ` (사유: ${share.blocked_reason})` : ''}
             </div>
           )}
-        </div>
-      </div>
-    </div>
+
+          <InfoBox>
+            <InfoRow label="제목">{share.title}</InfoRow>
+            <InfoRow label="공개 주소"><InfoLink href={openUrl} /></InfoRow>
+            <InfoRow label="처음 올린 날">{fmtDate(share.created_at)}</InfoRow>
+            <InfoRow label="지금 판">{share.current_version}번째 · {fmtSize(share.size)}</InfoRow>
+            <InfoRow label="상태">{share.blocked === 1 ? '공개 중지됨' : share.is_public === 1 ? '게시 중' : '미게시'}</InfoRow>
+            <InfoRow label={<><BarChart3 className="size-3.5 text-brand-500" />누적 클릭</>} big divider>
+              {share.click_count ?? 0}<span className="ml-1 text-xs font-normal text-slate-400">회</span>
+            </InfoRow>
+          </InfoBox>
+
+          <DrawerSection title="최근 30일 일별 접속">
+            {stats === null ? <Spinner /> : <StatsBarChart dailyClicks={stats} />}
+          </DrawerSection>
+
+          {/* 제목·주소 바꾸기 */}
+          <DrawerSection title="제목·주소 바꾸기">
+            <div className="space-y-3 text-xs">
+              <label className="block space-y-1">
+                <span className="font-bold text-slate-500">제목</span>
+                <Input value={title} onChange={(e) => setTitle(e.target.value)} className="w-full" />
+              </label>
+              <div className="space-y-1">
+                <span className="font-bold text-slate-500">원하는 주소</span>
+                <div className="flex gap-2">
+                  <Input value={slug} placeholder={`비우면 /${share.base_slug}`} className="flex-1 font-mono"
+                    onChange={(e) => { setSlug(e.target.value); setSlugState('idle'); setSlugMsg(''); }} />
+                  <ActionButton size="sm" tone="soft" onClick={checkSlug} disabled={!slug.trim() || slug.trim() === share.custom_slug} loading={slugState === 'checking'}>중복 확인</ActionButton>
+                </div>
+                {slugMsg && <p className={`text-[11px] font-semibold ${slugState === 'ok' ? 'text-emerald-600' : 'text-rose-500'}`}>{slugMsg}</p>}
+                <p className="text-[11px] text-slate-500">기본 주소(/{share.base_slug})는 그대로 남아 두 주소 모두로 들어올 수 있습니다.</p>
+              </div>
+              <ActionButton full tone="primary" disabled={!dirty || slugState === 'bad'} loading={saving} onClick={save}>저장</ActionButton>
+            </div>
+          </DrawerSection>
+
+          {/* 판 기록 */}
+          <DrawerSection
+            title={<><History className="size-4 text-slate-400" />판 기록</>}
+            right={<ActionButton size="sm" tone="soft" icon={<FileUp />} onClick={() => onReplace(share)}>새 파일로 바꾸기</ActionButton>}
+          >
+            <p className="text-[11px] text-slate-500">최근 5개 판을 보관합니다. 되돌리면 그 판이 바로 공개 주소에 나옵니다.</p>
+            <ul className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+              {versions.map((v) => {
+                const current = v.version === share.current_version;
+                return (
+                  <li key={v.version} className="flex items-center gap-2 px-3 py-2 text-xs">
+                    <span className={`font-bold ${current ? 'text-brand-600' : 'text-slate-600'}`}>{v.version}번째</span>
+                    {current && <StatusBadge tone="brand">지금 공개</StatusBadge>}
+                    <span className="min-w-0 flex-1 truncate text-slate-400" title={v.file_name || ''}>{fmtDate(v.created_at)} · {fmtSize(v.size)}</span>
+                    <IconAction tip="미리보기 (다른 사람은 볼 수 없음)" onClick={() => onPreview(share, v.version)}><Eye /></IconAction>
+                    {!current && <IconAction tip="이 판으로 되돌리기" tone="brand" onClick={() => restore(v.version)}><RotateCcw /></IconAction>}
+                  </li>
+                );
+              })}
+            </ul>
+          </DrawerSection>
+
+          <ManageSection>
+            {share.is_public === 1 ? (
+              <ActionButton full tone="warning" icon={<CloudOff />} onClick={() => onUnpublish(share)}>게시 해제</ActionButton>
+            ) : (
+              <ActionButton full tone="success" icon={<Cloud />} onClick={() => onPublish(share)} disabled={share.blocked === 1}>게시</ActionButton>
+            )}
+            <ActionButton full tone="soft" icon={<Eye />} onClick={() => onPreview(share)}>미리보기 (다른 사람은 볼 수 없음)</ActionButton>
+            <ActionButton full tone="danger" icon={<Trash2 />} onClick={() => onDelete(share)}>삭제</ActionButton>
+          </ManageSection>
+        </>
+      )}
+    </SideDrawer>
   );
 }
 
@@ -665,8 +548,8 @@ function CliGuide() {
   const [open, setOpen] = useState(false);
   const step = 'flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[10px] font-bold text-white';
   return (
-    <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-      <CardContent className="p-0">
+    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div>
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
           className="flex w-full items-center gap-2 px-4 py-3 text-left">
           <Terminal className="w-4 h-4 text-emerald-500" />
@@ -693,16 +576,17 @@ function CliGuide() {
                 <span className={step}>1</span>
                 <div className="flex-1">
                   <p><strong>개발자 도구</strong>에서 쓸 곳을 <strong>'CLI용'</strong>으로 골라 키를 발급합니다. 키는 발급할 때 한 번 보이니 바로 복사해 두세요. Claude Code에서 쓰는 방법도 개발자 도구에 있습니다.</p>
-                  <Button size="sm" variant="flat" className="mt-1.5 h-7 text-[11px] bg-slate-100 text-slate-700 font-semibold" startContent={<KeyRound className="w-3 h-3" />}
-                    onClick={() => navigate('/dashboard/apikeys')}>개발자 도구 열기</Button>
+                  <ActionButton size="sm" tone="soft" className="mt-1.5" icon={<KeyRound />} onClick={() => navigate('/dashboard/apikeys')}>개발자 도구 열기</ActionButton>
                 </div>
               </div>
               <div className="flex gap-2">
                 <span className={step}>2</span>
                 <div className="flex-1">
                   <p>올리기 스크립트를 받아 프로젝트 폴더에 넣습니다. 컴퓨터에 <strong>Node.js 18 이상</strong>이 있어야 합니다.</p>
-                  <Button as="a" href="/tools/edulink-publish.mjs" download size="sm" variant="flat" className="mt-1.5 h-7 text-[11px] bg-slate-100 text-slate-700 font-semibold"
-                    startContent={<Download className="w-3 h-3" />}>edulink-publish.mjs 받기</Button>
+                  <a href="/tools/edulink-publish.mjs" download
+                    className="mt-1.5 inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-200">
+                    <Download className="size-4" />edulink-publish.mjs 받기
+                  </a>
                 </div>
               </div>
               <div className="flex gap-2">
@@ -712,7 +596,7 @@ function CliGuide() {
               <pre className="bg-slate-900 p-3 rounded-xl font-mono text-[11px] text-emerald-300 overflow-x-auto">{CLI_SAMPLE}</pre>
               <p className="text-[11px] text-slate-500">
                 더 쓸 수 있는 옵션: <span className="font-mono">--file</span> 파일 · <span className="font-mono">--slug</span> 주소 · <span className="font-mono">--title</span> 제목 ·
-                <span className="font-mono"> --draft</span> 게시하지 않고 새로 만들기 · <span className="font-mono">--dry-run</span> 올리지 않고 확인하기
+                <span className="font-mono"> --draft</span> 게시 전 상태로 새로 만들기 · <span className="font-mono">--dry-run</span> 올리기 전에 확인하기
               </p>
             </div>
 
@@ -724,7 +608,7 @@ function CliGuide() {
             </div>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
