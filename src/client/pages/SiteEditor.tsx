@@ -489,7 +489,8 @@ export default function SiteEditor() {
             <p className="text-sm text-slate-400 text-center py-16">왼쪽에서 페이지를 선택하거나 추가하세요.</p>
           ) : (
             <>
-              <div className="flex items-center gap-1.5 mb-3 flex-wrap sticky top-0 bg-slate-50 py-2 border-b border-slate-200/60 z-10">
+              {/* 블록 추가 막대: main 의 p-4 여백까지 덮어 위로 글이 비치지 않게 */}
+              <div className="flex items-center gap-1.5 flex-wrap sticky -top-4 -mx-4 -mt-4 mb-4 px-4 pt-4 pb-3 bg-white/95 backdrop-blur border-b border-slate-200 shadow-[0_2px_6px_-2px_rgba(15,23,42,0.08)] z-10">
                 <span className="text-xs font-bold text-slate-500 mr-auto">‘{selectedPage.title}’ 콘텐츠</span>
                 <AddBtn onClick={() => addSection('text', { text: '', format: 'markdown' })} icon={<FileText className="w-3.5 h-3.5" />} tooltip="본문에 들어갈 텍스트 단락 추가 (마크다운 지원)">본문</AddBtn>
                 <AddBtn onClick={() => addSection('heading', { text: '제목', level: 2, bg: false })} icon={<Heading className="w-3.5 h-3.5" />} tooltip="텍스트 단락들을 나눌 대/소제목 섹션 추가">제목</AddBtn>
@@ -671,6 +672,13 @@ function SectionCard({ sec, idx, total, onSave, onUpload, onUploadFile, onDuplic
   );
 }
 
+// 블록을 추가할 때 넣는 기본 글. 입력란을 누르면 비워서 바로 새로 쓸 수 있게 한다.
+const HEADING_DEFAULT_TEXTS = ['제목', '새 페이지에 오신 것을 환영합니다!'];
+const LINK_DEFAULT_LABELS = ['버튼'];
+const clearIfDefault = (defaults: string[]) => (e: React.FocusEvent<HTMLInputElement>) => {
+  if (defaults.includes(e.target.value.trim())) e.target.value = '';
+};
+
 function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem; onSave: (c: any) => void; onUpload: () => Promise<string | null>; onUploadFile: () => Promise<UploadedFile | null> }) {
   const c = sec.content || {};
 
@@ -681,7 +689,12 @@ function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem
       <div className="flex items-center gap-2">
         <input className="flex-1 text-sm border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-400"
           defaultValue={c.text ?? ''} placeholder="제목 텍스트"
-          onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== c.text) onSave({ text: v, level: c.level || 2, bg: !!c.bg }); }} />
+          onFocus={clearIfDefault(HEADING_DEFAULT_TEXTS)}
+          onBlur={(e) => {
+            const v = e.target.value.trim();
+            if (!v) { e.target.value = c.text ?? ''; return; } // 비운 채 나가면 원래 글로
+            if (v !== c.text) onSave({ text: v, level: c.level || 2, bg: !!c.bg });
+          }} />
         <select className="text-sm border border-slate-200 rounded-lg px-2 py-2" value={c.level || 2} onChange={(e) => onSave({ text: c.text || '제목', level: Number(e.target.value), bg: !!c.bg })}>
           <option value={2}>큰제목</option><option value={3}>작은제목</option>
         </select>
@@ -707,7 +720,12 @@ function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
       <input className="text-sm border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-400"
         defaultValue={c.label ?? ''} placeholder="버튼 이름"
-        onBlur={(e) => onSave({ ...c, label: e.target.value.trim() || '버튼', url: (c.url || '').trim(), style: c.style || 'button', newTab: c.newTab !== false, align: c.align || 'left' })} />
+        onFocus={clearIfDefault(LINK_DEFAULT_LABELS)}
+        onBlur={(e) => {
+          const v = e.target.value.trim();
+          if (!v) { e.target.value = c.label || '버튼'; return; } // 비운 채 나가면 원래 이름으로
+          if (v !== c.label) onSave({ ...c, label: v, url: (c.url || '').trim(), style: c.style || 'button', newTab: c.newTab !== false, align: c.align || 'left' });
+        }} />
       <input className="text-sm border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-400"
         defaultValue={c.url ?? ''} placeholder="https://..."
         onBlur={(e) => onSave({ ...c, label: c.label || '버튼', url: e.target.value.trim(), style: c.style || 'button', newTab: c.newTab !== false, align: c.align || 'left' })} />
