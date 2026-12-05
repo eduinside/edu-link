@@ -192,7 +192,7 @@
 
 ### 설문지 (고급사용자, level ≥ 3 필요)
 
-> 설문지는 대시보드 전용 웹 API입니다. 외부 OpenAPI(v1)에는 노출되지 않습니다.
+> 대시보드 웹 API. CLI용 키로는 같은 경로가 `/api/v1/surveys…` 에 있다(응답의 개인정보 문항은 가림).
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
@@ -341,8 +341,8 @@ UTF-8 BOM CSV 파일 다운로드. 첫 행은 `제출일시, 질문1, 질문2, .
 | POST | `/api/v1/html` | multipart `file`, `title?`, `slug?`, `publish?` → 새로 만들기 |
 | PUT | `/api/v1/html/:slug` | multipart `file` → 그 주소(내 것)에 새 판 |
 
-- 키 범위 `html` 또는 `all` 이 필요하다. `POST /api/keys` 에 `scopes: 'html' | 'all'`(기본 `html`). `/api/v1/shorten` 은 `all` 키만.
-- 명령 도구: `scripts/edulink-publish.mjs` (`edulink.json` + `.env` 의 `EDULINK_API_KEY`).
+- 'CLI용' 키(`cli`)가 필요하다. 아래 'OpenAPI v1' 의 키 두 가지 참고.
+- 명령 도구: `scripts/edulink/edulink.mjs`(전체 관리) 또는 예전 `scripts/edulink-publish.mjs`(HTML 만). 둘 다 `.env` 의 `EDULINK_API_KEY`.
 
 ## 관리자 API (level = 4 필요)
 
@@ -364,10 +364,26 @@ UTF-8 BOM CSV 파일 다운로드. 첫 행은 `제출일시, 질문1, 질문2, .
 
 ## OpenAPI v1 (외부 연동, API Key 인증)
 
-외부 시스템에서 단축주소를 API로 생성할 수 있는 공개 엔드포인트. **단축주소 전용** — 설문지는 포함되지 않습니다.
+- **인증 헤더**: `x-api-key: edulink_<key>` (또는 `Authorization: Bearer edulink_<key>`)
+- **키 두 가지** (`POST /api/keys` 의 `scopes`, 기본 `cli`. 0017 마이그레이션으로 옛 `all`→`shorten`, `html`→`cli`):
+  - `shorten` '단축주소 만들기': `POST /api/v1/shorten` 만. 다른 v1 은 403.
+  - `cli` 'CLI용': `/api/v1/*` 전부(단축주소 만들기 포함).
+- **Rate Limit**: 관리 경로 키당 분당 120회, `/api/v1/html` 분당 20회(+ 등급 하루 한도), `/api/v1/qr` 분당 30회.
 
-- **Rate Limit**: API Key당 분당 15회
-- **인증 헤더**: `x-api-key: edulink_<key>`
+### CLI 관리 경로 (`cli` 키, `src/server/routes/v1.ts`)
+
+세션 `/api/...` 핸들러를 그대로 다시 붙인 것이라 요청·응답·검사·한도가 대시보드와 같다. 경로만 `/api/v1` 아래.
+
+| 경로 | 같은 세션 API |
+|---|---|
+| `GET /api/v1/whoami` | (CLI 전용) 키 주인 등급, 오늘 남은 그림·파일·HTML 한도, 크기 제한, 블록 종류, 최신 명령 판 |
+| `/api/v1/links…` | `/api/links…` (목록·만들기·수정·삭제·통계) |
+| `/api/v1/surveys…` | `/api/surveys…` — 단 `GET /surveys/:id/responses` 는 전화·이메일·주소 문항을 `(가림)` 으로 바꿔 돌려주고, `responses.csv` 는 404(웹에서만) |
+| `/api/v1/sites…`, `/pages…`, `/sections…` | 페이지(사이트) API 전부(그림·파일 올리기, 게시 포함) |
+| `/api/v1/html-shares…` | `/api/html-shares…` (판 목록·되돌리기·수정·삭제) |
+
+- 공개 `/api/v1/qr`·`/api/v1/resource-stats` 는 키 없이 그대로.
+- 명령 도구와 Claude Code 스킬: `dgedu.link/tools/edulink/edulink.mjs`, `SKILL.md` (정본 `scripts/edulink/`). 계획 `docs/pages-cli-plan.md`.
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|

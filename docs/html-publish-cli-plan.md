@@ -60,3 +60,4 @@ ALTER TABLE api_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT 'all';  -- 'all' | 
 - 2026-12-02 배포: 원격 D1 0016 적용, `npm run deploy`(버전 8bc83741). 운영 확인: 사이트·/api/health·/dashboard/apikeys·/ws2027 200, `/api/v1/html` 키 없음 401·틀린 키 401, u.dgedu.link 내용 200·/api 404.
   - 학교망(인증서를 바꾸는 보안 장치)에서는 wrangler 로그인 갱신이 실패한다 → 핫스폿 등 다른 망에서 배포.
 - 2026-12-02 HTML 공유 탭에 '파일을 올리는 두 가지 방법' 안내(접기) 추가: 화면/명령 비교, 키 발급(개발자 도구로 이동)·스크립트 받기·`.env`/`edulink.json` 예시·옵션·키 주의. 스크립트는 `dgedu.link/tools/edulink-publish.mjs` 로 받는다(`scripts/copy-tools.mjs` prebuild 복사, `run_worker_first` 에서 `/tools/*` 제외, `public/tools/` 는 git 제외).
+- 2026-12-06 키 범위 바뀜: `all`→`shorten`(단축주소만), `html`→`cli`(전체 관리, 0017). 전체 관리 명령은 `docs/pages-cli-plan.md`.

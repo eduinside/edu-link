@@ -692,7 +692,7 @@ function CliGuide() {
               <div className="flex gap-2">
                 <span className={step}>1</span>
                 <div className="flex-1">
-                  <p><strong>개발자 도구</strong>에서 쓸 수 있는 범위를 <strong>'HTML 올리기 전용'</strong>으로 골라 키를 발급합니다. 키는 발급할 때 한 번 보이니 바로 복사해 두세요.</p>
+                  <p><strong>개발자 도구</strong>에서 쓸 곳을 <strong>'CLI용'</strong>으로 골라 키를 발급합니다. 키는 발급할 때 한 번 보이니 바로 복사해 두세요. Claude Code에서 쓰는 방법도 개발자 도구에 있습니다.</p>
                   <Button size="sm" variant="flat" className="mt-1.5 h-7 text-[11px] bg-slate-100 text-slate-700 font-semibold" startContent={<KeyRound className="w-3 h-3" />}
                     onClick={() => navigate('/dashboard/apikeys')}>개발자 도구 열기</Button>
                 </div>
@@ -719,7 +719,7 @@ function CliGuide() {
             <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-1 text-[11px] text-amber-900">
               <p className="font-bold">키를 다룰 때 주의할 점</p>
               <p>· 키는 비밀번호와 같습니다. <span className="font-mono">.env</span> 파일은 git·메신저·공유 폴더에 올리지 마세요(<span className="font-mono">.gitignore</span>에 <span className="font-mono">.env</span> 추가).</p>
-              <p>· 'HTML 올리기 전용' 키는 HTML 공유 목록 보기·올리기에 쓰이고 단축주소는 만들 수 없습니다. 키가 새어 나갔다면 개발자 도구에서 바로 지우고 새로 발급하세요.</p>
+              <p>· 'CLI용' 키로는 HTML 공유뿐 아니라 단축주소·설문·페이지도 다룰 수 있습니다. 키가 새어 나갔다면 개발자 도구에서 바로 지우고 새로 발급하세요.</p>
               <p>· 명령으로 올려도 화면에서 올릴 때와 같은 한도(고급사용자는 파일 하나 2MB, 하루 20번)가 함께 계산됩니다.</p>
             </div>
           </div>

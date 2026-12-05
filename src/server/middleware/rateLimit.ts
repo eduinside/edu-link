@@ -1,5 +1,6 @@
 // src/server/middleware/rateLimit.ts
 import { MiddlewareHandler } from 'hono';
+import { readApiKey } from '../utils/apiKey';
 
 interface RateLimitOption {
     limit: number;    // 허용 요청 수
@@ -21,10 +22,11 @@ export const rateLimitMiddleware = (options: RateLimitOption = { limit: 60, wind
         }
         
         const ip = c.req.header('cf-connecting-ip') || 'unknown-ip';
-        const apiKey = c.req.header('x-api-key') || '';
-        
-        // 식별자: API Key가 있으면 API Key 기준, 없으면 IP 기준
-        const identifier = apiKey ? `rl:key:${apiKey.slice(0, 8)}` : `rl:ip:${ip}`;
+        const apiKey = readApiKey((n: string) => c.req.header(n));
+
+        // 식별자: API Key가 있으면 API Key 기준, 없으면 IP 기준. 한도마다 따로 센다.
+        // (예전엔 앞 8자 = 모든 키에 같은 'edulink_' 라 키끼리 한도를 나눠 썼다)
+        const identifier = `${options.limit}/${options.windowSec}:` + (apiKey ? `key:${apiKey.slice(-16)}` : `ip:${ip}`);
         
         const now = Date.now();
         let record = rateLimitCache.get(identifier);

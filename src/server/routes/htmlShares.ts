@@ -495,12 +495,12 @@ export function registerHtmlShareAdminRoutes(adminApi: ApiApp) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 로컬에서 바로 올리기: /api/v1/html (API 키, 범위 'html' 또는 'all')
+// 로컬에서 바로 올리기: /api/v1/html (CLI용 키, 범위 'cli')
 // docs/html-publish-cli-plan.md
 // ─────────────────────────────────────────────────────────────
 export function registerHtmlV1Routes(app: PublicApp) {
     const auth = async (c: any) => {
-        const r = await verifyApiKey(c.env.DB, readApiKey((n: string) => c.req.header(n)), 'html', HTML_MIN_LEVEL);
+        const r = await verifyApiKey(c.env.DB, readApiKey((n: string) => c.req.header(n)), 'cli', HTML_MIN_LEVEL);
         if (!r.ok) {
             // 본문을 읽지 않고 응답하면 같은 연결의 다음 요청이 깨질 수 있어 비워 둔다
             if (c.req.method !== 'GET') { try { await c.req.arrayBuffer(); } catch { /* noop */ } }

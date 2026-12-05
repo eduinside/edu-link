@@ -12,6 +12,7 @@
     "wrangler:dev": "npm run build && wrangler dev",
     "start": "vite",
     "test": "vitest",
+    "test:cli": "node --test scripts/edulink/selftest.mjs",
     "cf-typegen": "wrangler types",
     "design:tokens": "node design/build-tokens.mjs",
     "design:check": "node design/check.mjs"
