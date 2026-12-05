@@ -41,9 +41,9 @@
 	"images": {
 		"binding": "IMAGES"
 	},
-	// 승급 요청 하루 묶음 메일 (07:00 UTC = 16:00 KST) — docs/upgrade-notify-plan.md
+	// cron 없음. 빈 배열이어야 배포 때 예전에 등록한 예약(승급 알림 0 7 * * *, 2026-12-06 실시간 메일로 바꿈)이 지워진다.
 	"triggers": {
-		"crons": ["0 7 * * *"]
+		"crons": []
 	},
 	"observability": {
 		"enabled": true

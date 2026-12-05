@@ -14,7 +14,7 @@ import { buildV1App } from './routes/v1';
 import { registerSurveyRoutes } from './routes/surveys';
 import { registerHtmlShareRoutes, registerHtmlReportRoute, registerHtmlShareAdminRoutes, registerHtmlV1Routes } from './routes/htmlShares';
 import { isContentHost, handleContentHost, serveHtmlShell } from './routes/htmlRender';
-import { runUpgradeDigest } from './utils/upgradeNotify';
+import { sendUpgradeRequestMail, toD1Utc } from './utils/upgradeNotify';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -628,9 +628,23 @@ api.post('/auth/upgrade-request', async (c) => {
         if (existing) {
             return c.json({ success: false, error: '이미 처리 대기 중인 승급 요청이 있습니다.' }, 400);
         }
-        await c.env.DB.prepare(
+        const inserted = await c.env.DB.prepare(
             "INSERT INTO upgrade_requests (user_id, current_level, requested_level, reason) VALUES (?, ?, ?, ?)"
         ).bind(user.id, user.level, numericLevel, reason.trim()).run();
+        // 운영자에게 바로 메일 (docs/upgrade-notify-plan.md) — 응답을 늦추지 않고, 실패해도 요청은 저장된 그대로
+        if (c.req.url.includes('dgedu.link')) {
+            c.executionCtx.waitUntil(sendUpgradeRequestMail(c.env, {
+                id: Number(inserted.meta.last_row_id),
+                current_level: user.level,
+                requested_level: numericLevel,
+                reason: reason.trim(),
+                created_at: toD1Utc(new Date()),
+                email: user.email,
+                name: user.name,
+                // authMiddleware 가 넣는 user 에는 affiliation 도 있다(UserVariables 타입에만 빠져 있음)
+                affiliation: (user as { affiliation?: string }).affiliation ?? '',
+            }));
+        }
         return c.json({ success: true, message: '승급 요청이 제출되었습니다. 최고관리자 검토 후 처리됩니다.' });
     } catch (err: any) {
         return c.json({ success: false, error: err.message }, 500);
@@ -2518,10 +2532,4 @@ function getQrPageHtml(slug: string, shortUrl: string): string {
 </html>`;
 }
 
-// 승급 요청 하루 묶음 메일: cron 0 7 * * * (16:00 KST) — docs/upgrade-notify-plan.md
-export default {
-    fetch: app.fetch,
-    scheduled(_controller, env, ctx) {
-        ctx.waitUntil(runUpgradeDigest(env).catch(e => console.error('[승급 알림] 처리 실패', e)));
-    },
-} satisfies ExportedHandler<Env>;
+export default app;
