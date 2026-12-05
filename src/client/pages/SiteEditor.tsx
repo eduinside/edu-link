@@ -286,6 +286,23 @@ export default function SiteEditor() {
     } catch { markError('네트워크 오류'); }
   };
 
+  // 블록 복제: 원본 바로 아래에 넣는다 (파일 블록 제외 - 페이지당 1개)
+  const duplicateSection = async (sec: SectionItem) => {
+    markSaving();
+    try {
+      const res = await fetch(`/api/sections/${sec.id}/duplicate`, { method: 'POST', headers: getHeaders() });
+      const data = await res.json();
+      if (!data.success) { markError(data.error); showToast('err', data.error || '복제하지 못했습니다.'); return; }
+      setSections(prev => {
+        const i = prev.findIndex(s => s.id === sec.id);
+        const next = [...prev];
+        next.splice(i < 0 ? next.length : i + 1, 0, { id: data.id, type: data.type, content: data.content, sort: 0 });
+        return next.map((s, idx) => ({ ...s, sort: idx }));
+      });
+      markSaved();
+    } catch { markError('네트워크 오류'); }
+  };
+
   const moveSection = async (idx: number, dir: -1 | 1) => {
     const next = [...sections]; const j = idx + dir;
     if (j < 0 || j >= next.length) return;
@@ -494,6 +511,7 @@ export default function SiteEditor() {
                     onSave={(content) => patchSectionContent(sec, content)}
                     onUpload={uploadImage}
                     onUploadFile={uploadFile}
+                    onDuplicate={sec.type === 'file' ? undefined : () => duplicateSection(sec)}
                     onDelete={() => setConfirmDel({ kind: 'section', id: sec.id, label: '이 섹션' })}
                     onMove={(d) => moveSection(idx, d)} />
                 ))}
@@ -633,9 +651,9 @@ function IconBtn({ children, onClick, disabled, danger, title }: { children: Rea
 
 const SEC_LABEL: Record<string, string> = { text: '본문', youtube: '유튜브', heading: '제목', divider: '구분선', link: '버튼/링크', image: '이미지', embed: '임베드(HTML)', file: '파일' };
 
-function SectionCard({ sec, idx, total, onSave, onUpload, onUploadFile, onDelete, onMove }: {
+function SectionCard({ sec, idx, total, onSave, onUpload, onUploadFile, onDuplicate, onDelete, onMove }: {
   sec: SectionItem; idx: number; total: number;
-  onSave: (content: any) => void; onUpload: () => Promise<string | null>; onUploadFile: () => Promise<UploadedFile | null>; onDelete: () => void; onMove: (d: -1 | 1) => void;
+  onSave: (content: any) => void; onUpload: () => Promise<string | null>; onUploadFile: () => Promise<UploadedFile | null>; onDuplicate?: () => void; onDelete: () => void; onMove: (d: -1 | 1) => void;
 }) {
   return (
     <div className="border border-slate-200/80 hover:border-slate-300 shadow-sm hover:shadow rounded-xl p-4 bg-white transition-all">
@@ -644,6 +662,7 @@ function SectionCard({ sec, idx, total, onSave, onUpload, onUploadFile, onDelete
         <div className="flex-1" />
         <IconBtn disabled={idx === 0} onClick={() => onMove(-1)} title="위로 이동"><ArrowUp className="w-4 h-4" /></IconBtn>
         <IconBtn disabled={idx === total - 1} onClick={() => onMove(1)} title="아래로 이동"><ArrowDown className="w-4 h-4" /></IconBtn>
+        {onDuplicate && <IconBtn onClick={onDuplicate} title="복제 (바로 아래에 같은 블록 추가)"><Copy className="w-4 h-4" /></IconBtn>}
         <IconBtn onClick={onDelete} danger title="삭제"><Trash2 className="w-4 h-4" /></IconBtn>
       </div>
       <SectionBody sec={sec} onSave={onSave} onUpload={onUpload} onUploadFile={onUploadFile} />

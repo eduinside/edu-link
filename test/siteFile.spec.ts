@@ -39,3 +39,13 @@ describe('파일 블록 - 섹션 content 검증', () => {
         expect(() => normalizeSectionContent('file', { url: '/media/sites/7/abc.webp' }, { siteId: 7 })).toThrow();
     });
 });
+
+describe('블록 복제', () => {
+    it('파일 블록은 복제 대상에서 빠지고 나머지는 모두 들어간다', async () => {
+        const { DUPLICABLE_SECTION_TYPES } = await import('../src/server/routes/sites');
+        expect(DUPLICABLE_SECTION_TYPES).not.toContain('file');
+        for (const t of ['text', 'heading', 'image', 'youtube', 'link', 'embed', 'divider']) {
+            expect(DUPLICABLE_SECTION_TYPES).toContain(t);
+        }
+    });
+});

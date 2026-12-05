@@ -627,6 +627,8 @@ export function registerPageRoutes(api: ApiApp) {
 const ALLOWED_SECTION_TYPES = ['text', 'youtube', 'heading', 'divider', 'link', 'image', 'embed', 'file'];
 // R2 객체를 함께 가진 섹션 타입 (삭제·교체 때 객체 정리)
 const MEDIA_SECTION_TYPES = ['image', 'file'];
+// 복제할 수 있는 섹션 타입 (file 은 페이지당 1개라 제외)
+export const DUPLICABLE_SECTION_TYPES = ALLOWED_SECTION_TYPES.filter(t => t !== 'file');
 const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 // /media/sites/{id}/{uuid}.ext → R2 key sites/{id}/{uuid}.ext (아니면 null)
@@ -878,6 +880,53 @@ export function registerSectionRoutes(api: ApiApp) {
             await c.env.DB.prepare("DELETE FROM site_sections WHERE id = ?").bind(sec.id).run();
             await bumpRev(c, sec.site_id);
             return c.json({ success: true });
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+
+    // POST /api/sections/:id/duplicate — 섹션 복제(바로 아래에 넣음). 파일 블록은 페이지당 1개라 복제 불가.
+    // 이미지는 R2 객체도 새 키로 복사한다(같은 객체를 공유하면 한쪽 삭제 때 다른 쪽 그림이 깨짐).
+    api.post('/sections/:id/duplicate', async (c) => {
+        const user = c.get('user');
+        if (user.level < SITE_MIN_LEVEL) return c.json({ success: false, error: '권한이 필요합니다.' }, 403);
+        try {
+            const sec = await ownedSection(c, c.req.param('id'), user.id) as any;
+            if (!sec) return c.json({ success: false, error: '섹션을 찾을 수 없거나 권한이 없습니다.' }, 404);
+            if (!DUPLICABLE_SECTION_TYPES.includes(sec.type)) {
+                return c.json({ success: false, error: '파일 블록은 페이지마다 1개라서 복제할 수 없습니다.' }, 400);
+            }
+            const row = await c.env.DB.prepare("SELECT content FROM site_sections WHERE id = ?").bind(sec.id).first<{ content: string }>();
+            let content: any = {};
+            try { content = JSON.parse(row?.content || '{}'); } catch { /* noop */ }
+
+            if (sec.type === 'image') {
+                const srcKey = mediaKeyFromUrl(content.url);
+                if (!srcKey || !c.env.MEDIA) return c.json({ success: false, error: '이미지를 찾을 수 없어 복제하지 못했습니다.' }, 400);
+                const obj = await c.env.MEDIA.get(srcKey);
+                if (!obj) return c.json({ success: false, error: '이미지를 찾을 수 없어 복제하지 못했습니다.' }, 400);
+                const ext = (srcKey.match(/\.([a-z0-9]+)$/i)?.[1] || 'webp').toLowerCase();
+                const newKey = `sites/${sec.site_id}/${crypto.randomUUID()}.${ext}`;
+                await c.env.MEDIA.put(newKey, await obj.arrayBuffer(), { httpMetadata: obj.httpMetadata });
+                content = { ...content, url: `/media/${newKey}` };
+            }
+
+            // 원본 바로 아래에 넣고 페이지 안 순서를 0부터 다시 매긴다
+            const { results } = await c.env.DB.prepare("SELECT id FROM site_sections WHERE page_id = ? ORDER BY sort, id")
+                .bind(sec.page_id).all<{ id: number }>();
+            const res = await c.env.DB.prepare("INSERT INTO site_sections (page_id, type, content, sort) VALUES (?, ?, ?, 0)")
+                .bind(sec.page_id, sec.type, JSON.stringify(content)).run();
+            const newId = Number(res.meta.last_row_id);
+            const order: number[] = [];
+            for (const r of results as Array<{ id: number }>) {
+                order.push(r.id);
+                if (r.id === sec.id) order.push(newId);
+            }
+            await c.env.DB.batch(order.map((sid, idx) =>
+                c.env.DB.prepare("UPDATE site_sections SET sort = ? WHERE id = ?").bind(idx, sid)
+            ));
+            await bumpRev(c, sec.site_id);
+            return c.json({ success: true, id: newId, type: sec.type, content, order });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
         }

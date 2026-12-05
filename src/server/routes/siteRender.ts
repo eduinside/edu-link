@@ -362,6 +362,7 @@ ${t.googleFontLink}
   .sec-embed img { max-width:100%; height:auto; }
   .sec-link .btn { display:inline-block; background:var(--c-primary); color:#fff; padding:10px 22px; border-radius:10px; text-decoration:none; font-weight:600; }
   .sec-link .btn-link { color:var(--c-primary); text-decoration:underline; }
+  .sec-link.align-left { text-align:left; } .sec-link.align-center { text-align:center; } .sec-link.align-right { text-align:right; }
   .sec-image figure { margin:0; }
   .sec-image img { width:100%; border-radius:12px; display:block; }
   .sec-image.img-normal { max-width:480px; } .sec-image.img-wide { max-width:680px; } .sec-image.img-full { max-width:100%; }
