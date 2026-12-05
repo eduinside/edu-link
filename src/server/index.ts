@@ -14,6 +14,7 @@ import { buildV1App } from './routes/v1';
 import { registerSurveyRoutes } from './routes/surveys';
 import { registerHtmlShareRoutes, registerHtmlReportRoute, registerHtmlShareAdminRoutes, registerHtmlV1Routes } from './routes/htmlShares';
 import { isContentHost, handleContentHost, serveHtmlShell } from './routes/htmlRender';
+import { runUpgradeDigest } from './utils/upgradeNotify';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -2517,4 +2518,10 @@ function getQrPageHtml(slug: string, shortUrl: string): string {
 </html>`;
 }
 
-export default app;
+// 승급 요청 하루 묶음 메일: cron 0 7 * * * (16:00 KST) — docs/upgrade-notify-plan.md
+export default {
+    fetch: app.fetch,
+    scheduled(_controller, env, ctx) {
+        ctx.waitUntil(runUpgradeDigest(env).catch(e => console.error('[승급 알림] 처리 실패', e)));
+    },
+} satisfies ExportedHandler<Env>;

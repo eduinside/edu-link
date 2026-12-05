@@ -309,6 +309,27 @@ CREATE TABLE notices (
 
 ---
 
+### `upgrade_requests` — 등급 올리기(승급) 요청
+
+```sql
+CREATE TABLE upgrade_requests (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL,            -- users.id (ON DELETE CASCADE)
+    current_level   INTEGER NOT NULL,
+    requested_level INTEGER NOT NULL,
+    reason          TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected
+    reviewed_by     INTEGER,
+    reviewed_at     TEXT,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    notified_at     TEXT                         -- 0018: 운영자 하루 묶음 메일로 알린 시각(UTC), NULL=아직
+);
+```
+
+매일 16:00 KST cron 이 `status='pending' AND notified_at IS NULL` 행을 모아 메일로 보내고, 발송 성공 시 그 행에 `notified_at` 을 적는다 (`docs/upgrade-notify-plan.md`).
+
+---
+
 ## 인덱스
 
 ```sql
@@ -371,6 +392,7 @@ CREATE TABLE html_share_reports (id, share_id, reason, detail, ip_hash, created_
 | `0014_html_share.sql` | urls.html_share_id 추가; html_shares·html_share_versions 생성 (HTML 공유) |
 | `0015_html_share_reports.sql` | html_share_reports 생성 (HTML 공유 신고) |
 | `0016_api_key_scopes.sql` | api_keys.scopes 추가 ('all' 기존 키 / 'html' HTML 올리기 전용) |
+| `0018_upgrade_notified_at.sql` | upgrade_requests.notified_at 추가 (승급 요청 하루 묶음 메일), 기존 행은 created_at 으로 채움 |
 
 ### 새 마이그레이션 실행
 

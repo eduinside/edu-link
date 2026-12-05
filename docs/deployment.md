@@ -28,6 +28,9 @@ npx wrangler secret put JWT_SECRET
 
 # 카카오 OAuth 클라이언트 ID (선택)
 npx wrangler secret put KAKAO_CLIENT_ID
+
+# 승급 요청 하루 묶음 메일 받는 주소 (선택, 없으면 parkjh85@gmail.com)
+npx wrangler secret put ADMIN_NOTIFY_EMAIL
 ```
 
 현재 등록된 시크릿 확인:
@@ -153,6 +156,14 @@ rm -rf .wrangler/state/v3/kv/
 **`run_worker_first: true` 필수 이유**
 이 옵션 없이는 Cloudflare가 `/:slug` 경로를 Worker에 전달하기 전에 SPA index.html(200)을 반환. 결과적으로 단축주소 리다이렉트가 전혀 동작하지 않음.
 
+### Cron 트리거 - 승급 요청 하루 묶음 메일
+
+`"triggers": { "crons": ["0 7 * * *"] }` (07:00 UTC = 16:00 KST). Worker `scheduled` 처리기가 지난번 알림 뒤 새로 들어온 대기 중 승급 요청을 모아 운영자에게 Resend 메일 한 통을 보낸다. 새 요청이 없으면 보내지 않는다. 자세한 것은 `docs/upgrade-notify-plan.md`.
+
+- 배포 전 `migrations/0018_upgrade_notified_at.sql` 원격 적용 필요(빠지면 cron 만 실패).
+- 로컬 시험: `.dev.vars` 에 `RESEND_API_KEY` → `npx wrangler dev --test-scheduled` → `curl "http://localhost:8787/__scheduled?cron=0+7+*+*+*"` (키가 있으면 실제로 메일이 나간다).
+- 확인: 대시보드 Workers > edu-link > Settings > Triggers, 실행 기록은 Workers Logs 의 `[승급 알림]`.
+
 ---
 
 ## 롤백
@@ -174,6 +185,7 @@ Cloudflare 대시보드 → Workers & Pages → edu-link → Deployments 탭에�
 
 - [ ] `npx wrangler secret put RESEND_API_KEY`
 - [ ] `npx wrangler secret put JWT_SECRET`
+- [ ] 승급 요청 메일용 `0018_upgrade_notified_at.sql` 적용 (cron 은 배포 때 함께 등록)
 - [ ] D1 초기 스키마 적용: `npx wrangler d1 execute edu-link-db --remote --file=src/server/db/schema.sql`
 - [ ] 초기 마이그레이션 순서대로 실행 (0001 → 0011)
 - [ ] `users` 테이블에 `affiliation` 컬럼 추가: `ALTER TABLE users ADD COLUMN affiliation TEXT NOT NULL DEFAULT ''`

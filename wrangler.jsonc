@@ -41,6 +41,10 @@
 	"images": {
 		"binding": "IMAGES"
 	},
+	// 승급 요청 하루 묶음 메일 (07:00 UTC = 16:00 KST) — docs/upgrade-notify-plan.md
+	"triggers": {
+		"crons": ["0 7 * * *"]
+	},
 	"observability": {
 		"enabled": true
 	},
