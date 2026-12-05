@@ -118,7 +118,7 @@ export function IconAction({
 }: {
   tip: string;
   tone?: Tone;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   loading?: boolean;
   children: React.ReactNode;
@@ -158,7 +158,7 @@ export function ActionButton({
   icon?: React.ReactNode;
   loading?: boolean;
   disabled?: boolean;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   type?: 'button' | 'submit';
   form?: string;
   full?: boolean;
@@ -241,7 +241,7 @@ export function SectionCard({
 }) {
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2.5">
+      <div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2">
         {icon && <span className="text-brand-600 [&_svg]:size-4">{icon}</span>}
         <h3 className="text-sm font-bold text-slate-800">{title}</h3>
         {count !== undefined && (

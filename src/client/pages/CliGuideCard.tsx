@@ -2,7 +2,6 @@
 // 개발자 도구 > 명령(CLI)으로 관리하기 안내. docs/pages-cli-plan.md
 // Claude Code 같은 AI 도구가 웹 화면 대신 edulink.mjs 로 HTML·단축주소·설문·페이지를 다루게 하는 방법.
 import React, { useState } from 'react';
-import { Button, Card, CardContent } from '@heroui/react';
 import { Terminal, Download, Copy, Check, Sparkles } from 'lucide-react';
 
 const SETUP = `# 1) 명령 받기 + Claude Code 스킬 설치 (PowerShell)
@@ -62,8 +61,8 @@ function CopyPre({ text, tone = 'emerald' }: { text: string; tone?: 'emerald' | 
 
 export function CliGuideCard() {
   return (
-    <Card className="bg-slate-900 border border-slate-800 text-slate-300 rounded-xl shadow-lg">
-      <CardContent className="p-6 space-y-5">
+    <div className="bg-slate-900 border border-slate-800 text-slate-300 rounded-xl shadow-lg">
+      <div className="p-6 space-y-5">
         <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
           <Terminal className="w-4 h-4 text-emerald-400" />
           <h4 className="font-bold text-sm text-slate-100 font-sans">명령(CLI)으로 관리하기 - Claude Code에서 쓰기</h4>
@@ -76,10 +75,8 @@ export function CliGuideCard() {
             <strong className="text-slate-200"> 'CLI용' 키</strong>가 필요하고 컴퓨터에 <strong className="text-slate-200">Node.js 18 이상</strong>이 있어야 합니다.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button as="a" href="/tools/edulink/edulink.mjs" download size="sm" variant="flat" className="h-7 text-[11px] bg-slate-800 text-slate-100 font-semibold"
-              startContent={<Download className="w-3 h-3" />}>edulink.mjs 받기</Button>
-            <Button as="a" href="/tools/edulink/SKILL.md" target="_blank" size="sm" variant="flat" className="h-7 text-[11px] bg-slate-800 text-slate-100 font-semibold"
-              startContent={<Sparkles className="w-3 h-3" />}>Claude Code 스킬(SKILL.md) 보기</Button>
+            <a href="/tools/edulink/edulink.mjs" download className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-700 [&_svg]:size-3.5"><Download />edulink.mjs 받기</a>
+            <a href="/tools/edulink/SKILL.md" target="_blank" rel="noopener" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-700 [&_svg]:size-3.5"><Sparkles />Claude Code 스킬(SKILL.md) 보기</a>
           </div>
         </div>
 
@@ -118,7 +115,7 @@ export function CliGuideCard() {
           <p>· 화면에서 할 때와 같은 한도가 함께 계산됩니다(고급사용자: 그림 하루 30장, 파일 하루 10개, HTML 하루 20번).</p>
           <p>· 키는 비밀번호와 같습니다. 새어 나갔다면 위 목록에서 바로 지우고 새로 발급하세요.</p>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

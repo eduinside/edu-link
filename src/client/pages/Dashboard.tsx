@@ -1,13 +1,7 @@
 // src/client/pages/Dashboard.tsx
-import React, { useState, useEffect, useRef, useMemo, memo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, memo, useDeferredValue } from 'react';
 import { CliGuideCard } from './CliGuideCard';
-import { 
-  Button, 
-  Card, 
-  CardContent, 
-  Chip,
-  Input,
-} from '@heroui/react';
+import { Input } from '@heroui/react';
 import {
   Tooltip, SummaryCard, SummaryGrid, SectionCard, EmptyState, DataTable, TD, SlugCell, TitleCell, ActionsCell,
   IconAction, StatusBadge, ActionButton, SideDrawer, SlugLine, InfoBox, InfoRow, InfoLink, DrawerSection,
@@ -158,11 +152,12 @@ export default function Dashboard() {
       navigate(target, { replace: true });
     }
   }, [activeTab]);
-  const [linkSourceFilter, setLinkSourceFilter] = useState<'web' | 'api'>('web');
-  // API 생성 링크를 앱별로 좁혀 보기 위한 필터.
+  // 단축주소 목록 거르기: 만든 곳(일반/API/전체) · API 앱 · 찾기 · 보이는 개수
   // 외부 API로 만든 링크는 title에 앱 이름이 들어오므로 title을 앱 식별자로 사용한다.
+  const [linkSourceFilter, setLinkSourceFilter] = useState<'web' | 'api' | 'all'>('web');
   const [apiTitleFilter, setApiTitleFilter] = useState<string | null>(null);
-  const [apiSearch, setApiSearch] = useState('');
+  const [linkSearch, setLinkSearch] = useState('');
+  const [linkShowCount, setLinkShowCount] = useState(LINK_PAGE);
   
   // 새 단축 링크 상태
   const [newUrl, setNewUrl] = useState('');
@@ -953,42 +948,53 @@ export default function Dashboard() {
     });
   };
 
-  const totalClicks = links.reduce((sum, item) => sum + item.click_count, 0);
-
-  const apiLinks = links.filter(link => link.created_by === 'api');
-
-  // API 링크를 title(앱 이름)별로 집계. 건수 많은 순.
-  const apiTitleGroups = (() => {
-    const map = new Map<string, number>();
-    for (const link of apiLinks) {
-      const key = (link.title || '').trim() || '(제목 없음)';
-      map.set(key, (map.get(key) ?? 0) + 1);
+  // 목록 집계는 links 가 바뀔 때 한 번만 (렌더마다 filter 를 여러 번 돌리지 않게)
+  const linkStats = useMemo(() => {
+    let clicks = 0, active = 0, api = 0;
+    const apps = new Map<string, number>();
+    for (const l of links) {
+      clicks += l.click_count ?? 0;
+      if (l.is_active === 1) active++;
+      if (l.created_by === 'api') {
+        api++;
+        const key = (l.title || '').trim() || '(제목 없음)';
+        apps.set(key, (apps.get(key) ?? 0) + 1);
+      }
     }
-    return Array.from(map, ([title, count]) => ({ title, count }))
+    // API 링크를 title(앱 이름)별로 집계. 건수 많은 순. 앱이 많아도 고르기 목록 하나로 보여 준다.
+    const apiApps = Array.from(apps, ([title, count]) => ({ title, count }))
       .sort((a, b) => b.count - a.count || a.title.localeCompare(b.title));
-  })();
+    return { clicks, active, api, web: links.length - api, apiApps };
+  }, [links]);
+  const totalClicks = linkStats.clicks;
 
-  // 앱마다 링크별 제목을 따로 넣는 경우 칩이 지나치게 늘어나므로, 그때는 검색으로만 좁힌다.
-  const showApiTitleChips = apiTitleGroups.length > 1 && apiTitleGroups.length <= 12;
+  // 찾기 글자는 늦춰서 반영: 타자를 치는 동안 입력란이 먼저 반응하고 표는 뒤따라 바뀐다
+  const deferredLinkSearch = useDeferredValue(linkSearch);
 
   // 목록 거르기는 링크·필터가 바뀔 때만 다시 한다 (입력 칸 한 글자마다 표 전체를 다시 그리지 않게)
-  const filteredLinks = useMemo(() => links.filter(link => {
-    if (linkSourceFilter !== 'api') return link.created_by !== 'api';
-    if (link.created_by !== 'api') return false;
+  const filteredLinks = useMemo(() => {
+    const q = deferredLinkSearch.trim().toLowerCase();
+    const useApp = linkSourceFilter !== 'web' && apiTitleFilter !== null;
+    return links.filter((link) => {
+      const isApi = link.created_by === 'api';
+      if (linkSourceFilter === 'web' && isApi) return false;
+      if (linkSourceFilter === 'api' && !isApi) return false;
+      if (useApp && (!isApi || ((link.title || '').trim() || '(제목 없음)') !== apiTitleFilter)) return false;
+      if (q) {
+        const haystack = [link.title, link.slug, link.custom_slug, link.base_slug, link.original_url]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [links, linkSourceFilter, apiTitleFilter, deferredLinkSearch]);
 
-    const title = (link.title || '').trim() || '(제목 없음)';
-    if (apiTitleFilter !== null && title !== apiTitleFilter) return false;
-
-    const q = apiSearch.trim().toLowerCase();
-    if (q) {
-      const haystack = [link.title, link.slug, link.custom_slug, link.base_slug, link.original_url]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      if (!haystack.includes(q)) return false;
-    }
-    return true;
-  }), [links, linkSourceFilter, apiTitleFilter, apiSearch]);
+  // 거르는 조건이 바뀌면 처음 개수로. 링크가 많아도(API 로 수백 개) 한 번에 다 그리지 않는다
+  useEffect(() => { setLinkShowCount(LINK_PAGE); }, [linkSourceFilter, apiTitleFilter, deferredLinkSearch]);
+  const visibleLinks = useMemo(() => filteredLinks.slice(0, linkShowCount), [filteredLinks, linkShowCount]);
+  const linkFiltering = linkSearch.trim() !== '' || (linkSourceFilter !== 'web' && apiTitleFilter !== null);
 
   // 표 버튼 동작: 늘 같은 객체를 넘겨 LinksTable(memo)이 다시 그려지지 않게 하고, 실제 동작은 최신 함수를 부른다
   const linkActionsRef = useRef<LinkActions>(null as unknown as LinkActions);
@@ -1110,7 +1116,7 @@ export default function Dashboard() {
             {!window.location.host.includes('dgedu.link') && (
               <div
                 className="hidden items-center gap-1.5 rounded-lg bg-slate-100 p-1 md:flex"
-                title="개발/테스트 환경 전용 — 다른 권한 등급의 UX 미리보기"
+                title="개발/테스트 환경 전용 - 다른 권한 등급의 UX 미리보기"
               >
                 <span className="px-1.5 text-[10px] font-bold text-slate-500">🧪 모의 권한:</span>
                 <select
@@ -1143,7 +1149,7 @@ export default function Dashboard() {
                   user.level === 4 ? '모든 권한 + 도메인·사용자·승급 요청 관리' :
                   user.level === 3 ? '단축주소 + 설문 + API Key 발급/외부 연동 가능' :
                   user.level === 2 ? '단축주소 생성·관리 가능' :
-                  '조회만 가능 — 인증 후 승급 요청 필요'
+                  '조회만 가능 - 인증 후 승급 요청 필요'
                 }
                 className={`hidden cursor-help items-center rounded-full px-2.5 py-1 text-xs font-medium sm:inline-flex ${
                   user.level === 4 ? 'bg-rose-50 text-rose-600' :
@@ -1207,7 +1213,7 @@ export default function Dashboard() {
           )}
 
           {activeTab === 'links' && (
-            <>
+            <div className="space-y-6">
               {user && user.level < 2 && (
                 <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
                   <ShieldAlert className="mt-0.5 size-5 shrink-0 text-amber-600" />
@@ -1224,7 +1230,7 @@ export default function Dashboard() {
               <SummaryGrid>
                 <SummaryCard icon={<Link2 />} tone="blue" value={`${links.length}개`} label="만든 단축주소" />
                 <SummaryCard icon={<BarChart3 />} tone="emerald" value={`${totalClicks}회`} label="누적 접속 수" />
-                <SummaryCard icon={<Globe />} tone="purple" value={`${links.filter((l) => l.is_active === 1).length}개`} label="연결 중" />
+                <SummaryCard icon={<Globe />} tone="purple" value={`${linkStats.active}개`} label="연결 중" />
               </SummaryGrid>
 
               <SectionCard icon={<Plus />} title="새 단축주소 만들기" hint="주소를 넣고 만들기를 누르면 오른쪽 패널에서 제목·사용자 슬러그·종료일·비밀번호를 정할 수 있습니다.">
@@ -1257,89 +1263,80 @@ export default function Dashboard() {
                 title="단축주소 목록"
                 count={filteredLinks.length}
                 bodyClassName=""
-                right={
-                  <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+                right={<>
+                  {/* 찾기는 일반·API 모두에서. 머리글 높이를 다른 탭과 같게(48px) 두려고 조작 요소는 모두 h-7 */}
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={linkSearch}
+                      onChange={(e) => setLinkSearch(e.target.value)}
+                      placeholder="제목·슬러그·원본 주소 찾기"
+                      aria-label="단축주소 찾기"
+                      className="h-7 w-44 rounded-md border border-slate-200 bg-white pl-7 pr-2 text-xs outline-none focus:border-brand-400"
+                    />
+                  </div>
+                  {linkSourceFilter !== 'web' && linkStats.apiApps.length > 1 && (
+                    <Tooltip content="API 로 만든 주소를 만든 앱(제목)별로 봅니다">
+                      <select
+                        value={apiTitleFilter ?? ''}
+                        onChange={(e) => setApiTitleFilter(e.target.value || null)}
+                        aria-label="만든 앱 고르기"
+                        className="h-7 max-w-36 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-600 outline-none focus:border-brand-400"
+                      >
+                        <option value="">만든 앱 전체 ({linkStats.api})</option>
+                        {linkStats.apiApps.map((g) => (
+                          <option key={g.title} value={g.title}>{g.title} ({g.count})</option>
+                        ))}
+                      </select>
+                    </Tooltip>
+                  )}
+                  <div className="flex h-7 items-center gap-0.5 rounded-md bg-slate-100 p-0.5" role="group" aria-label="만든 곳">
                     {([
-                      { key: 'web', label: '일반 링크', Icon: Link2, tip: '대시보드에서 직접 만든 단축주소', n: links.filter((l) => l.created_by !== 'api').length },
-                      { key: 'api', label: 'API로 만든 링크', Icon: Terminal, tip: 'API 키로 외부 앱이 만든 단축주소', n: links.filter((l) => l.created_by === 'api').length },
+                      { key: 'web', label: '일반', tip: '대시보드에서 직접 만든 단축주소', n: linkStats.web },
+                      { key: 'api', label: 'API', tip: 'API 키로 외부 앱이 만든 단축주소', n: linkStats.api },
+                      { key: 'all', label: '전체', tip: '일반과 API 를 함께 봅니다 (API 주소에는 API 표시)', n: links.length },
                     ] as const).map((f) => (
                       <Tooltip key={f.key} content={f.tip}>
                         <button
                           type="button"
-                          onClick={() => {
-                            setLinkSourceFilter(f.key);
-                            if (f.key === 'web') { setApiTitleFilter(null); setApiSearch(''); }
-                          }}
-                          className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                          aria-pressed={linkSourceFilter === f.key}
+                          onClick={() => setLinkSourceFilter(f.key)}
+                          className={`flex h-6 items-center gap-1 rounded px-2 text-xs font-semibold transition-colors ${
                             linkSourceFilter === f.key ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
                           }`}
                         >
-                          <f.Icon className="size-3.5" />
                           {f.label}
-                          <span className={`rounded-full px-1.5 text-[11px] font-bold ${linkSourceFilter === f.key ? 'bg-brand-50 text-brand-600' : 'bg-slate-200 text-slate-500'}`}>{f.n}</span>
+                          <span className={`text-[11px] font-bold ${linkSourceFilter === f.key ? 'text-brand-600' : 'text-slate-400'}`}>{f.n}</span>
                         </button>
                       </Tooltip>
                     ))}
                   </div>
-                }
+                </>}
               >
-                {/* 앱별 필터 - API 로 만든 링크에서만. title 을 앱 이름으로 쓴다 */}
-                {linkSourceFilter === 'api' && apiLinks.length > 0 && (
-                  <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-3">
-                    {showApiTitleChips && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="mr-0.5 text-[11px] font-bold text-slate-500">만든 앱</span>
-                        <button
-                          type="button"
-                          onClick={() => setApiTitleFilter(null)}
-                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                            apiTitleFilter === null ? 'border-brand-200 bg-brand-50 text-brand-600' : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          전체 {apiLinks.length}
-                        </button>
-                        {apiTitleGroups.map((group) => (
-                          <button
-                            key={group.title}
-                            type="button"
-                            onClick={() => setApiTitleFilter(group.title)}
-                            className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                              apiTitleFilter === group.title ? 'border-brand-200 bg-brand-50 text-brand-600' : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            <Terminal className="size-3" />
-                            <span className="max-w-[160px] truncate" title={group.title}>{group.title}</span>
-                            <span className="text-slate-400">{group.count}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <div className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
-                        <input
-                          value={apiSearch}
-                          onChange={(e) => setApiSearch(e.target.value)}
-                          placeholder="제목·슬러그·원본 주소로 찾기"
-                          className="h-8 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs outline-none focus:border-brand-400"
-                        />
-                      </div>
-                      {(apiSearch || apiTitleFilter !== null) && (
-                        <ActionButton size="sm" tone="ghost" onClick={() => { setApiSearch(''); setApiTitleFilter(null); }}>초기화</ActionButton>
-                      )}
-                    </div>
-                  </div>
-                )}
-
                 {filteredLinks.length === 0 ? (
                   <EmptyState
                     icon={<Link2 />}
-                    text={linkSourceFilter !== 'api'
-                      ? '아직 대시보드에서 만든 단축주소가 없습니다.'
-                      : apiLinks.length === 0 ? '아직 API로 만든 단축주소가 없습니다.' : '조건에 맞는 단축주소가 없습니다.'}
+                    text={linkFiltering
+                      ? '조건에 맞는 단축주소가 없습니다.'
+                      : linkSourceFilter === 'api' ? '아직 API로 만든 단축주소가 없습니다.'
+                      : linkSourceFilter === 'web' ? '아직 대시보드에서 만든 단축주소가 없습니다.'
+                      : '아직 만든 단축주소가 없습니다.'}
                   />
                 ) : (
-                  <LinksTable links={filteredLinks} copiedId={copiedId} cannotEdit={!!user && user.level < 2} actions={linkActions} />
+                  <>
+                    <LinksTable links={visibleLinks} copiedId={copiedId} cannotEdit={!!user && user.level < 2} actions={linkActions} />
+                    {filteredLinks.length > visibleLinks.length && (
+                      <div className="flex items-center justify-center gap-2 border-t border-slate-100 py-3 text-xs text-slate-500">
+                        <span>{filteredLinks.length}개 중 {visibleLinks.length}개</span>
+                        <ActionButton size="sm" tone="soft" onClick={() => setLinkShowCount((n) => n + LINK_PAGE)}>{LINK_PAGE}개 더 보기</ActionButton>
+                      </div>
+                    )}
+                  </>
+                )}
+                {linkFiltering && (
+                  <div className="border-t border-slate-100 px-4 py-2 text-right">
+                    <ActionButton size="sm" tone="ghost" onClick={() => { setLinkSearch(''); setApiTitleFilter(null); }}>거르기 초기화</ActionButton>
+                  </div>
                 )}
               </SectionCard>
 
@@ -1393,19 +1390,19 @@ export default function Dashboard() {
                                   {useEditCustomSlug && (
                                     <div className="space-y-1.5">
                                       <div className="flex gap-2">
-                                        <Input
-                                          size="sm"
-                                          value={editCustomSlugInput}
-                                          onChange={(e) => {
-                                            setEditCustomSlugInput(e.target.value);
-                                            setSlugCheckState('idle');
-                                            setSlugCheckMsg('');
-                                          }}
-                                          placeholder="4~20자 영숫자·한글·하이픈"
-                                          className="flex-1 font-mono"
-                                          startContent={<span className="text-slate-400 text-xs">/</span>}
-                                          color={slugCheckState === 'ok' ? 'success' : slugCheckState === 'taken' || slugCheckState === 'invalid' ? 'danger' : 'default'}
-                                        />
+                                        <div className="relative flex-1">
+                                          <span className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 font-mono text-xs text-slate-400">/</span>
+                                          <Input
+                                            value={editCustomSlugInput}
+                                            onChange={(e) => {
+                                              setEditCustomSlugInput(e.target.value);
+                                              setSlugCheckState('idle');
+                                              setSlugCheckMsg('');
+                                            }}
+                                            placeholder="4~20자 영숫자·한글·하이픈"
+                                            className={`w-full pl-6 font-mono ${slugCheckState === 'ok' ? 'border-emerald-400' : slugCheckState === 'taken' || slugCheckState === 'invalid' ? 'border-rose-400' : ''}`}
+                                          />
+                                        </div>
                                         <button
                                           type="button"
                                           onClick={() => checkSlugAvailability(editCustomSlugInput, editingLink.id)}
@@ -1428,7 +1425,6 @@ export default function Dashboard() {
                                 <div className="space-y-1.5">
                                   <label className="font-bold text-slate-600">원본 주소(URL) *</label>
                                   <Input
-                                    size="sm"
                                     type="url"
                                     required
                                     value={editUrl}
@@ -1445,7 +1441,6 @@ export default function Dashboard() {
                                     )}
                                   </label>
                                   <Input
-                                    size="sm"
                                     value={editTitle}
                                     onChange={(e) => setEditTitle(e.target.value)}
                                     placeholder={isFetchingEditTitle ? '페이지 제목 가져오는 중...' : ''}
@@ -1456,7 +1451,6 @@ export default function Dashboard() {
                                 <div className="space-y-1.5">
                                   <label className="font-bold text-slate-600">설명</label>
                                   <Input
-                                    size="sm"
                                     value={editDesc}
                                     onChange={(e) => setEditDesc(e.target.value)}
                                     className="w-full"
@@ -1483,7 +1477,6 @@ export default function Dashboard() {
                                   {editExpiresMode === 'custom' && (
                                     <>
                                       <Input
-                                        size="sm"
                                         type="datetime-local"
                                         value={editExpiresAt}
                                         onChange={(e) => setEditExpiresAt(e.target.value)}
@@ -1513,7 +1506,6 @@ export default function Dashboard() {
                                   {useEditPassword && (
                                     <>
                                       <Input
-                                        size="sm"
                                         type="text"
                                         placeholder="숫자 6자리 입력 (예: 123456)"
                                         maxLength={6}
@@ -1576,7 +1568,6 @@ export default function Dashboard() {
                               <div className="space-y-1.5">
                                 <label className="font-bold text-slate-600">원본 주소(URL) *</label>
                                 <Input
-                                  size="sm"
                                   type="url"
                                   required
                                   placeholder="https://..."
@@ -1595,7 +1586,6 @@ export default function Dashboard() {
                                   )}
                                 </label>
                                 <Input
-                                  size="sm"
                                   placeholder={isFetchingNewTitle ? '페이지 제목 가져오는 중...' : '예: 학교 홈페이지'}
                                   value={newTitle}
                                   onChange={(e) => setNewTitle(e.target.value)}
@@ -1607,7 +1597,6 @@ export default function Dashboard() {
                               <div className="space-y-1.5">
                                 <label className="font-bold text-slate-600">설명 (선택)</label>
                                 <Input
-                                  size="sm"
                                   placeholder="간단한 메모"
                                   value={newDesc}
                                   onChange={(e) => setNewDesc(e.target.value)}
@@ -1630,14 +1619,15 @@ export default function Dashboard() {
                                   </label>
                                 </div>
                                 {useCustomSlug && (
-                                  <Input
-                                    size="sm"
-                                    placeholder="4~20자 영숫자·한글·하이픈"
-                                    value={newSlug}
-                                    onChange={(e) => setNewSlug(e.target.value)}
-                                    className="w-full font-mono"
-                                    startContent={<span className="text-slate-400 text-xs">/</span>}
-                                  />
+                                  <div className="relative">
+                                    <span className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 font-mono text-xs text-slate-400">/</span>
+                                    <Input
+                                      placeholder="4~20자 영숫자·한글·하이픈"
+                                      value={newSlug}
+                                      onChange={(e) => setNewSlug(e.target.value)}
+                                      className="w-full pl-6 font-mono"
+                                    />
+                                  </div>
                                 )}
                               </div>
 
@@ -1661,7 +1651,6 @@ export default function Dashboard() {
                                 {newExpiresMode === 'custom' && (
                                   <>
                                     <Input
-                                      size="sm"
                                       type="datetime-local"
                                       value={newExpiresAt}
                                       onChange={(e) => setNewExpiresAt(e.target.value)}
@@ -1692,7 +1681,6 @@ export default function Dashboard() {
                                 {useNewPassword && (
                                   <>
                                     <Input
-                                      size="sm"
                                       type="text"
                                       placeholder="숫자 6자리 입력 (예: 123456)"
                                       maxLength={6}
@@ -1768,14 +1756,14 @@ export default function Dashboard() {
                   busy={deletingLink} onCancel={() => setConfirmDelLink(null)} onOk={() => handleDeleteLink(confirmDelLink.id)}
                 />
               )}
-            </>
+            </div>
           )}
 
           {/* 설문 관리 탭 */}
           {activeTab === 'surveys' && (
             user && user.level < 3 ? (
-              <Card className="bg-white border border-slate-100 rounded-xl p-6 shadow-sm">
-                <CardContent className="text-center flex flex-col items-center gap-4 py-8">
+              <div className="bg-white border border-slate-100 rounded-xl p-6 shadow-sm">
+                <div className="text-center flex flex-col items-center gap-4 py-8">
                   <div className="bg-amber-50 p-4 rounded-xl text-amber-500">
                     <ShieldAlert className="w-10 h-10" />
                   </div>
@@ -1785,8 +1773,8 @@ export default function Dashboard() {
                       설문지 생성·관리는 <strong>(3)단계 고급사용자</strong> 등급 이상부터 사용 가능합니다.
                     </p>
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             ) : (
               <SurveyTab
                 getHeaders={getHeaders}
@@ -1800,8 +1788,8 @@ export default function Dashboard() {
           {/* 페이지 관리 탭 */}
           {activeTab === 'pages' && (
             user && user.level < 3 ? (
-              <Card className="bg-white border border-slate-100 rounded-xl p-6 shadow-sm">
-                <CardContent className="text-center flex flex-col items-center gap-4 py-8">
+              <div className="bg-white border border-slate-100 rounded-xl p-6 shadow-sm">
+                <div className="text-center flex flex-col items-center gap-4 py-8">
                   <div className="bg-amber-50 p-4 rounded-xl text-amber-500">
                     <ShieldAlert className="w-10 h-10" />
                   </div>
@@ -1811,8 +1799,8 @@ export default function Dashboard() {
                       페이지(사이트) 생성·관리는 <strong>(3)단계 고급사용자</strong> 등급 이상부터 사용 가능합니다.
                     </p>
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             ) : (
               <PagesTab
                 getHeaders={getHeaders}
@@ -1834,8 +1822,8 @@ export default function Dashboard() {
           {/* API Keys 탭 */}
           {activeTab === 'apikeys' && (
             user && user.level < 3 ? (
-              <Card className="bg-white border border-slate-100 rounded-xl p-6 shadow-sm">
-                <CardContent className="text-center flex flex-col items-center gap-4 py-8">
+              <div className="bg-white border border-slate-100 rounded-xl p-6 shadow-sm">
+                <div className="text-center flex flex-col items-center gap-4 py-8">
                   <div className="bg-amber-50 p-4 rounded-xl text-amber-500">
                     <ShieldAlert className="w-10 h-10" />
                   </div>
@@ -1846,13 +1834,13 @@ export default function Dashboard() {
                       현재 등급은 <strong>{user.level === 2 ? '2단계: 인증사용자' : '1단계: 일반회원'}</strong>이며, 최고관리자에게 승급 인증을 요청해 주시기 바랍니다.
                     </p>
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             ) : (
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-8 items-start">
                 
-                <Card className="bg-white border border-slate-100 rounded-xl shadow-sm xl:sticky xl:top-8">
-                  <CardContent className="p-6 space-y-4">
+                <div className="bg-white border border-slate-100 rounded-xl shadow-sm xl:sticky xl:top-8">
+                  <div className="p-6 space-y-4">
                     <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                       <KeyRound className="w-4 h-4 text-brand-600" />
                       <h4 className="font-bold text-sm text-slate-800">새 API Key 발급</h4>
@@ -1862,7 +1850,6 @@ export default function Dashboard() {
                       <div className="space-y-1.5">
                         <label className="font-bold text-slate-600">키 이름 (용도 구분용)</label>
                         <Input
-                          size="sm"
                           required
                           placeholder="예: 학교 홈페이지 연동 API"
                           value={newKeyName}
@@ -1884,20 +1871,15 @@ export default function Dashboard() {
                       </div>
 
                       <p className="text-[10px] text-slate-400 leading-relaxed">
-                        발급된 API 키는 **단 1회만 노출**됩니다. 발급 즉시 안전한 장소에 복사해 두시기 바랍니다.
+                        발급한 API 키는 <strong>한 번만</strong> 보여 드립니다. 바로 안전한 곳에 복사해 두세요.
                       </p>
 
-                      <Button
-                        type="submit"
-                        color="primary"
-                        className="w-full rounded-lg font-bold mt-2 shadow-md shadow-primary/20"
-                        isLoading={isGeneratingKey}
-                      >
+                      <ActionButton tone="primary" type="submit" loading={isGeneratingKey} full className="mt-2">
                         키 발급하기
-                      </Button>
+                      </ActionButton>
                     </form>
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
 
                 <div className="xl:col-span-2 space-y-6">
                   
@@ -1905,27 +1887,23 @@ export default function Dashboard() {
                     <h4 className="font-bold text-sm text-slate-800">내 API Keys</h4>
 
                     {apiKeys.length === 0 ? (
-                      <Card className="bg-white border border-slate-100 rounded-xl py-12 shadow-sm">
-                        <CardContent className="text-center flex flex-col items-center gap-2">
+                      <div className="bg-white border border-slate-100 rounded-xl py-12 shadow-sm">
+                        <div className="text-center flex flex-col items-center gap-2">
                           <KeyRound className="w-10 h-10 text-slate-200" />
                           <p className="text-xs text-slate-400 font-medium">아직 발급받은 API 키가 존재하지 않습니다.</p>
-                        </CardContent>
-                      </Card>
+                        </div>
+                      </div>
                     ) : (
                       <div className="space-y-3">
                         {apiKeys.map((key) => {
                           return (
-                            <Card key={key.id} className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                              <CardContent className="p-4 flex items-center justify-between gap-4 text-xs">
+                            <div key={key.id} className="bg-white border border-slate-100 rounded-xl shadow-sm">
+                              <div className="p-4 flex items-center justify-between gap-4 text-xs">
                                 <div className="space-y-1 flex-1 min-w-0">
                                   <div className="flex items-center gap-2">
                                     <span className="font-bold text-slate-800 truncate">{key.name}</span>
-                                    <Chip size="sm" variant="flat" color="secondary" className="px-1.5 h-5 text-[9px] font-bold">
-                                      ACTIVE
-                                    </Chip>
-                                    <Chip size="sm" variant="flat" color={key.scopes === 'cli' || key.scopes === 'html' ? 'primary' : 'default'} className="px-1.5 h-5 text-[9px] font-bold">
-                                      {key.scopes === 'cli' || key.scopes === 'html' ? 'CLI용' : '단축주소용'}
-                                    </Chip>
+                                    <StatusBadge tone="success">사용 중</StatusBadge>
+                                    <StatusBadge tone={key.scopes === 'cli' || key.scopes === 'html' ? 'brand' : 'default'}>{key.scopes === 'cli' || key.scopes === 'html' ? 'CLI용' : '단축주소용'}</StatusBadge>
                                   </div>
                                   <div className="flex items-center gap-3 text-[10px] text-slate-400">
                                     <span>키 식별: <code className="bg-slate-50 px-1 py-0.5 rounded font-mono font-bold text-brand-600">{key.key_prefix}</code></span>
@@ -1939,29 +1917,20 @@ export default function Dashboard() {
                                     <p className="font-mono text-slate-500 font-semibold">{formatDate(key.last_used_at)}</p>
                                   </div>
 
-                                  <Tooltip content="API Key 삭제">
-                                    <Button
-                                      size="sm"
-                                      variant="flat"
-                                      color="danger"
-                                      isIconOnly
-                                      onClick={() => handleDeleteApiKey(key.id)}
-                                      className="rounded-lg w-8 h-8 min-w-0 p-0"
-                                    >
+                                  <IconAction tip="API 키 삭제" tone="danger" onClick={() => handleDeleteApiKey(key.id)}>
                                       <Trash2 className="w-3.5 h-3.5" />
-                                    </Button>
-                                  </Tooltip>
+                                    </IconAction>
                                 </div>
-                              </CardContent>
-                            </Card>
+                              </div>
+                            </div>
                           );
                         })}
                       </div>
                     )}
                   </div>
 
-                  <Card className="bg-slate-900 border border-slate-800 text-slate-300 rounded-xl shadow-lg">
-                    <CardContent className="p-6 space-y-4">
+                  <div className="bg-slate-900 border border-slate-800 text-slate-300 rounded-xl shadow-lg">
+                    <div className="p-6 space-y-4">
                       <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
                         <Terminal className="w-4 h-4 text-emerald-400" />
                         <h4 className="font-bold text-sm text-slate-100 font-sans">OpenAPI v1 단축주소 연동 가이드</h4>
@@ -1974,7 +1943,7 @@ export default function Dashboard() {
 
                         <div className="space-y-2">
                           <div className="flex items-center gap-1.5 font-bold text-slate-200">
-                            <Chip size="sm" color="success" variant="flat" className="h-5 text-[9px] font-bold">POST</Chip>
+                            <StatusBadge tone="success">POST</StatusBadge>
                             <span className="font-mono">/api/v1/shorten</span>
                           </div>
                           
@@ -1997,8 +1966,8 @@ export default function Dashboard() {
                         </div>
 
                       </div>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
 
                   <CliGuideCard />
 
@@ -2013,8 +1982,8 @@ export default function Dashboard() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start animate-fade-in">
               
               {/* 성함 변경 카드 */}
-              <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                <CardContent className="p-6 space-y-5 text-xs">
+              <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
+                <div className="p-6 space-y-5 text-xs">
                   <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                     <User className="w-4 h-4 text-brand-600" />
                     <h4 className="font-bold text-sm text-slate-800">개인정보 수정</h4>
@@ -2024,7 +1993,6 @@ export default function Dashboard() {
                     <div className="space-y-1.5">
                       <label className="font-bold text-slate-600">이메일 주소 (수정 불가)</label>
                       <Input
-                        size="sm"
                         value={user.email}
                         disabled
                         className="w-full opacity-70 cursor-not-allowed"
@@ -2034,7 +2002,6 @@ export default function Dashboard() {
                     <div className="space-y-1.5">
                       <label className="font-bold text-slate-600">사용자명 (성함)</label>
                       <Input
-                        size="sm"
                         required
                         placeholder="이름 입력"
                         value={newProfileName}
@@ -2046,7 +2013,6 @@ export default function Dashboard() {
                     <div className="space-y-1.5">
                       <label className="font-bold text-slate-600">소속 (학교/기관명)</label>
                       <Input
-                        size="sm"
                         placeholder="대구광역시교육청 / 대구○○초등학교"
                         value={newProfileAffiliation}
                         onChange={(e) => setNewProfileAffiliation(e.target.value)}
@@ -2054,21 +2020,16 @@ export default function Dashboard() {
                       />
                     </div>
 
-                    <Button
-                      type="submit"
-                      color="primary"
-                      className="w-full rounded-lg font-bold mt-2 shadow-md shadow-primary/10"
-                      isLoading={isUpdatingProfile}
-                    >
+                    <ActionButton tone="primary" type="submit" loading={isUpdatingProfile} full className="mt-2">
                       변경사항 저장
-                    </Button>
+                    </ActionButton>
                   </form>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
 
               {/* 등급 정보 상세 테이블 카드 */}
-              <Card className="bg-white border border-slate-100 rounded-xl shadow-sm lg:col-span-2">
-                <CardContent className="p-6 space-y-4">
+              <div className="bg-white border border-slate-100 rounded-xl shadow-sm lg:col-span-2">
+                <div className="p-6 space-y-4">
                   <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                     <ShieldCheck className="w-4 h-4 text-brand-600" />
                     <h4 className="font-bold text-sm text-slate-800">회원등급 가이드</h4>
@@ -2083,58 +2044,58 @@ export default function Dashboard() {
                       <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${user.level === 1 ? 'bg-brand-50/30 border-brand-100 shadow-sm' : 'bg-slate-50/50 border-slate-100'}`}>
                         <div className="space-y-1">
                           <h5 className="font-bold text-slate-800 flex items-center gap-1.5">
-                            <Chip size="sm" variant="flat" color="default" className="h-5 text-[9px] font-bold">1단계</Chip>
+                            <StatusBadge>1단계</StatusBadge>
                             일반회원 (일반 로그인)
                           </h5>
                           <p className="text-[10px] text-slate-400 leading-relaxed">외부 일반 이메일로 가입한 경우 해당되며, 타인의 단축주소 연결 및 조회 기능만 제공됩니다.</p>
                         </div>
-                        {user.level === 1 && <Chip size="sm" color="primary" variant="solid" className="font-black text-[9px]">내 등급</Chip>}
+                        {user.level === 1 && <StatusBadge tone="brand">내 등급</StatusBadge>}
                       </div>
 
                       <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${user.level === 2 ? 'bg-brand-50/30 border-brand-100 shadow-sm' : 'bg-slate-50/50 border-slate-100'}`}>
                         <div className="space-y-1">
                           <h5 className="font-bold text-slate-800 flex items-center gap-1.5">
-                            <Chip size="sm" variant="flat" color="primary" className="h-5 text-[9px] font-bold">2단계</Chip>
+                            <StatusBadge tone="brand">2단계</StatusBadge>
                             인증사용자 (기관 인증)
                           </h5>
                           <p className="text-[10px] text-slate-400 leading-relaxed">공공/교육청 메일로 자동 승급되거나 수동 인증된 사용자로, 단축주소 발행, 수정, 삭제, QR 및 통계를 활용할 수 있습니다.</p>
                         </div>
-                        {user.level === 2 && <Chip size="sm" color="primary" variant="solid" className="font-black text-[9px]">내 등급</Chip>}
+                        {user.level === 2 && <StatusBadge tone="brand">내 등급</StatusBadge>}
                       </div>
 
                       <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${user.level === 3 ? 'bg-brand-50/30 border-brand-100 shadow-sm' : 'bg-slate-50/50 border-slate-100'}`}>
                         <div className="space-y-1">
                           <h5 className="font-bold text-slate-800 flex items-center gap-1.5">
-                            <Chip size="sm" variant="flat" color="secondary" className="h-5 text-[9px] font-bold">3단계</Chip>
+                            <StatusBadge tone="violet">3단계</StatusBadge>
                             고급사용자 (설문·API 연동 권한)
                           </h5>
                           <p className="text-[10px] text-slate-400 leading-relaxed">2단계 권한 외에 설문지 생성·관리 및 외부 시스템 연동을 위한 API Key 발급 권한을 제공받습니다.</p>
                         </div>
-                        {user.level === 3 && <Chip size="sm" color="primary" variant="solid" className="font-black text-[9px]">내 등급</Chip>}
+                        {user.level === 3 && <StatusBadge tone="brand">내 등급</StatusBadge>}
                       </div>
 
                       <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${user.level === 4 ? 'bg-brand-50/30 border-brand-100 shadow-sm' : 'bg-slate-50/50 border-slate-100'}`}>
                         <div className="space-y-1">
                           <h5 className="font-bold text-slate-800 flex items-center gap-1.5">
-                            <Chip size="sm" variant="flat" color="danger" className="h-5 text-[9px] font-bold">4단계</Chip>
+                            <StatusBadge tone="danger">4단계</StatusBadge>
                             최고관리자 (전체 제어)
                           </h5>
                           <p className="text-[10px] text-slate-400 leading-relaxed">에듀링크 전체 데이터 및 사용자 가입 레벨 승급 수동 인증, 허용 도메인 관리, 전체 공지사항을 총괄 제어합니다.</p>
                         </div>
-                        {user.level === 4 && <Chip size="sm" color="primary" variant="solid" className="font-black text-[9px]">내 등급</Chip>}
+                        {user.level === 4 && <StatusBadge tone="brand">내 등급</StatusBadge>}
                       </div>
                     </div>
 
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
 
               {/* 승급 요청 카드 (1단계, 2단계 사용자만 표시) */}
               {user.level <= 2 && (
                 <div className="lg:col-span-3 grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {/* 요청 제출 폼 */}
-                  <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                    <CardContent className="p-6 space-y-5 text-xs">
+                  <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
+                    <div className="p-6 space-y-5 text-xs">
                       <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                         <ShieldAlert className="w-4 h-4 text-amber-500" />
                         <h4 className="font-bold text-sm text-slate-800">상위 등급 승급 요청</h4>
@@ -2167,23 +2128,16 @@ export default function Dashboard() {
                             className="w-full bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 py-2.5 px-3 outline-none focus:bg-white focus:border-brand-400 transition-colors resize-none leading-relaxed"
                           />
                         </div>
-                        <Button
-                          type="submit"
-                          color="warning"
-                          variant="flat"
-                          className="w-full rounded-lg font-bold mt-1"
-                          isLoading={isSubmittingUpgrade}
-                          isDisabled={!upgradeReqLevel || !upgradeReqReason.trim()}
-                        >
+                        <ActionButton tone="warning" type="submit" loading={isSubmittingUpgrade} disabled={!upgradeReqLevel || !upgradeReqReason.trim()} full className="mt-1">
                           승급 요청 제출
-                        </Button>
+                        </ActionButton>
                       </form>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
 
                   {/* 내 요청 현황 */}
-                  <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                    <CardContent className="p-6 space-y-4 text-xs">
+                  <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
+                    <div className="p-6 space-y-4 text-xs">
                       <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                         <Info className="w-4 h-4 text-slate-400" />
                         <h4 className="font-bold text-sm text-slate-800">내 승급 요청 현황</h4>
@@ -2196,14 +2150,7 @@ export default function Dashboard() {
                             <div key={r.id} className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/50 space-y-2">
                               <div className="flex items-center justify-between">
                                 <span className="font-bold text-slate-700">{r.requested_level}단계 승급 요청</span>
-                                <Chip
-                                  size="sm"
-                                  variant="flat"
-                                  color={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'}
-                                  className="font-bold text-[9px] h-5"
-                                >
-                                  {r.status === 'approved' ? '승인됨' : r.status === 'rejected' ? '거절됨' : '대기 중'}
-                                </Chip>
+                                <StatusBadge tone={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'}>{r.status === 'approved' ? '승인됨' : r.status === 'rejected' ? '거절됨' : '대기 중'}</StatusBadge>
                               </div>
                               <p className="text-slate-500 leading-relaxed line-clamp-2">{r.reason}</p>
                               <p className="text-[10px] text-slate-400">{formatDate(r.created_at)}</p>
@@ -2211,8 +2158,8 @@ export default function Dashboard() {
                           ))}
                         </div>
                       )}
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -2256,10 +2203,10 @@ export default function Dashboard() {
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
                       </tr>
                       <tr className="text-slate-600">
                         <td className="px-3 py-2.5 font-semibold">
@@ -2269,10 +2216,10 @@ export default function Dashboard() {
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
                       </tr>
                       <tr className="text-slate-600">
                         <td className="px-3 py-2.5 font-semibold">
@@ -2285,7 +2232,7 @@ export default function Dashboard() {
                         <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
                         <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
                         <td className="px-3 py-2.5 text-green-600">✓ API Key</td>
-                        <td className="px-3 py-2.5 text-slate-400">—</td>
+                        <td className="px-3 py-2.5 text-slate-400">-</td>
                       </tr>
                       <tr className="text-slate-600">
                         <td className="px-3 py-2.5 font-semibold">
@@ -2444,9 +2391,9 @@ export default function Dashboard() {
                   <div className="border-l-4 border-green-400 pl-4 py-1 space-y-1">
                     <h5 className="font-bold text-slate-800">주요 엔드포인트</h5>
                     <p className="text-slate-500 leading-relaxed">
-                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">GET /api/v1/links</code> — 내 단축주소 목록<br/>
-                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">POST /api/v1/links</code> — 단축주소 생성<br/>
-                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">DELETE /api/v1/links/:id</code> — 단축주소 삭제<br/>
+                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">GET /api/v1/links</code> - 내 단축주소 목록<br/>
+                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">POST /api/v1/links</code> - 단축주소 생성<br/>
+                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">DELETE /api/v1/links/:id</code> - 단축주소 삭제<br/>
                       상세 명세는 개발자 도구 탭의 'API 문서' 링크를 참고하세요.
                     </p>
                   </div>
@@ -2464,18 +2411,18 @@ export default function Dashboard() {
               </div>
 
               {dashboardNotices.length === 0 ? (
-                <Card className="bg-white border border-slate-100 rounded-xl py-16 shadow-sm">
-                  <CardContent className="text-center flex flex-col items-center gap-2">
+                <div className="bg-white border border-slate-100 rounded-xl py-16 shadow-sm">
+                  <div className="text-center flex flex-col items-center gap-2">
                     <Megaphone className="w-12 h-12 text-slate-200" />
                     <p className="text-xs text-slate-400 font-medium">등록된 공지사항이 아직 존재하지 않습니다.</p>
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
               ) : (
                 <div className="max-w-3xl space-y-3">
                   {dashboardNotices.map((notice) => {
                     const isExpanded = expandedNoticeId === notice.id;
                     return (
-                      <Card 
+                      <div 
                         key={notice.id} 
                         className={`border transition-all duration-300 rounded-xl cursor-pointer shadow-sm
                           ${notice.is_pinned ? 'bg-amber-50/20 border-amber-100' : 'bg-white border-slate-100'}
@@ -2483,19 +2430,12 @@ export default function Dashboard() {
                         `}
                         onClick={() => setExpandedNoticeId(isExpanded ? null : notice.id)}
                       >
-                        <CardContent className="p-4 flex flex-col gap-2">
+                        <div className="p-4 flex flex-col gap-2">
                           <div className="flex items-start justify-between gap-2 text-xs">
                             <div className="flex-1 space-y-1">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 {notice.is_pinned === 1 && (
-                                  <Chip 
-                                    size="sm" 
-                                    color="warning" 
-                                    variant="flat" 
-                                    className="px-1.5 py-0 h-5 text-[9px] font-bold text-amber-700"
-                                  >
-                                    📌 중요 고정
-                                  </Chip>
+                                  <StatusBadge tone="warning">📌 중요 고정</StatusBadge>
                                 )}
                                 <span className="text-[10px] text-slate-400 font-medium">
                                   등록일시: {formatDate(notice.created_at)}
@@ -2505,20 +2445,12 @@ export default function Dashboard() {
                                 {notice.title}
                               </h4>
                             </div>
-                            <Tooltip content={isExpanded ? '접기' : '본문 펼치기'} delay={300}>
-                              <Button
-                                size="sm"
-                                variant="light"
-                                isIconOnly
-                                className="w-6 h-6 min-w-0 p-0 rounded-full"
-                                onClick={(e) => {
+                            <IconAction tip={isExpanded ? '접기' : '본문 펼치기'} onClick={(e) => {
                                   e.stopPropagation();
                                   setExpandedNoticeId(isExpanded ? null : notice.id);
-                                }}
-                              >
+                                }}>
                                 {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
-                              </Button>
-                            </Tooltip>
+                              </IconAction>
                           </div>
 
                           {isExpanded && (
@@ -2526,8 +2458,8 @@ export default function Dashboard() {
                               {notice.content}
                             </div>
                           )}
-                        </CardContent>
-                      </Card>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -2578,12 +2510,12 @@ export default function Dashboard() {
                       { label: '승급 대기', value: adminUpgradeRequests.filter(r => r.status === 'pending').length, sub: '건', color: 'bg-amber-50 border-amber-100', textColor: 'text-amber-600' },
                       { label: '공지사항', value: adminNotices.length, sub: '건', color: 'bg-rose-50 border-rose-100', textColor: 'text-rose-600' },
                     ].map((stat) => (
-                      <Card key={stat.label} className={`border ${stat.color} rounded-xl shadow-sm`}>
-                        <CardContent className="p-5 space-y-1">
+                      <div key={stat.label} className={`border ${stat.color} rounded-xl shadow-sm`}>
+                        <div className="p-5 space-y-1">
                           <p className="text-[11px] font-bold text-slate-500">{stat.label}</p>
                           <p className={`text-2xl font-black ${stat.textColor}`}>{stat.value}<span className="text-sm font-bold ml-1">{stat.sub}</span></p>
-                        </CardContent>
-                      </Card>
+                        </div>
+                      </div>
                     ))}
                   </div>
 
@@ -2601,15 +2533,15 @@ export default function Dashboard() {
                         { label: '설문 수', value: adminStats?.surveys ?? 0, sub: '개', Icon: FileText, color: 'bg-purple-50 border-purple-100', textColor: 'text-purple-600' },
                         { label: '페이지 수', value: adminStats?.pages ?? 0, sub: '개', Icon: LayoutTemplate, color: 'bg-sky-50 border-sky-100', textColor: 'text-sky-600' },
                       ].map((stat) => (
-                        <Card key={stat.label} className={`border ${stat.color} rounded-xl shadow-sm`}>
-                          <CardContent className="p-5 space-y-1">
+                        <div key={stat.label} className={`border ${stat.color} rounded-xl shadow-sm`}>
+                          <div className="p-5 space-y-1">
                             <div className="flex items-center gap-1.5">
                               <stat.Icon className={`w-3.5 h-3.5 ${stat.textColor}`} />
                               <p className="text-[11px] font-bold text-slate-500">{stat.label}</p>
                             </div>
                             <p className={`text-2xl font-black ${stat.textColor}`}>{stat.value}<span className="text-sm font-bold ml-1">{stat.sub}</span></p>
-                          </CardContent>
-                        </Card>
+                          </div>
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -2621,21 +2553,19 @@ export default function Dashboard() {
                         <ShieldAlert className="w-4 h-4 text-amber-500" />
                         <h4 className="font-bold text-sm text-slate-800">등급 승급 요청 관리</h4>
                         {adminUpgradeRequests.filter(r => r.status === 'pending').length > 0 && (
-                          <Chip size="sm" color="warning" variant="flat" className="font-bold text-[10px]">
-                            대기 중 {adminUpgradeRequests.filter(r => r.status === 'pending').length}건
-                          </Chip>
+                          <StatusBadge tone="warning">대기 중 {adminUpgradeRequests.filter(r => r.status === 'pending').length}건</StatusBadge>
                         )}
                       </div>
-                      <Button size="sm" variant="light" className="text-[10px] font-bold text-slate-400 h-7 px-2" onClick={() => { fetchAdminUpgradeRequests(); fetchAdminData(); }}>
+                      <ActionButton tone="ghost" size="sm" onClick={() => { fetchAdminUpgradeRequests(); fetchAdminData(); }}>
                         새로고침
-                      </Button>
+                      </ActionButton>
                     </div>
                     {adminUpgradeRequests.length === 0 ? (
-                      <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                        <CardContent className="p-8 text-center text-xs text-slate-400">제출된 승급 요청이 없습니다.</CardContent>
-                      </Card>
+                      <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
+                        <div className="p-8 text-center text-xs text-slate-400">제출된 승급 요청이 없습니다.</div>
+                      </div>
                     ) : (
-                      <Card className="bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden">
+                      <div className="bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden">
                         <div className="overflow-x-auto w-full">
                           <table className="w-full border-collapse text-left text-xs">
                             <thead>
@@ -2654,30 +2584,28 @@ export default function Dashboard() {
                               {adminUpgradeRequests.map((r) => (
                                 <tr key={r.id} className={`hover:bg-slate-50/50 transition-colors ${r.status !== 'pending' ? 'opacity-40' : ''}`}>
                                   <td className="p-3.5 font-bold">{r.name}</td>
-                                  <td className="p-3.5 text-slate-500">{r.affiliation || <span className="text-slate-300">—</span>}</td>
+                                  <td className="p-3.5 text-slate-500">{r.affiliation || <span className="text-slate-300">-</span>}</td>
                                   <td className="p-3.5 font-mono text-[10px]">{r.email}</td>
                                   <td className="p-3.5">
                                     <div className="flex items-center gap-1">
-                                      <Chip size="sm" variant="flat" color={r.current_level === 2 ? 'primary' : 'default'} className="font-bold text-[9px] h-5 px-1">{r.current_level}단계</Chip>
+                                      <StatusBadge tone={r.current_level === 2 ? 'brand' : 'default'}>{r.current_level}단계</StatusBadge>
                                       <span className="text-slate-300">→</span>
-                                      <Chip size="sm" variant="flat" color={r.requested_level === 3 ? 'secondary' : 'primary'} className="font-bold text-[9px] h-5 px-1">{r.requested_level}단계</Chip>
+                                      <StatusBadge tone={r.requested_level === 3 ? 'violet' : 'brand'}>{r.requested_level}단계</StatusBadge>
                                     </div>
                                   </td>
                                   <td className="p-3.5 max-w-[200px]"><p className="text-slate-500 line-clamp-2 leading-relaxed">{r.reason}</p></td>
                                   <td className="p-3.5 text-slate-400 text-[10px]">{formatDate(r.created_at)}</td>
                                   <td className="p-3.5">
-                                    <Chip size="sm" variant="flat" color={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'} className="font-bold text-[9px] h-5">
-                                      {r.status === 'approved' ? '승인됨' : r.status === 'rejected' ? '거절됨' : '대기 중'}
-                                    </Chip>
+                                    <StatusBadge tone={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'}>{r.status === 'approved' ? '승인됨' : r.status === 'rejected' ? '거절됨' : '대기 중'}</StatusBadge>
                                   </td>
                                   <td className="p-3.5 text-center">
                                     {r.status === 'pending' ? (
                                       <div className="flex items-center justify-center gap-1">
                                         <Tooltip content={`${r.name}의 등급을 ${r.current_level}단계 → ${r.requested_level}단계로 승급`} delay={200}>
-                                          <Button size="sm" color="success" variant="flat" className="h-7 px-2 text-[10px] font-bold rounded-lg" isLoading={isProcessingRequest === r.id} onClick={() => handleProcessUpgradeRequest(r.id, 'approve')}>승인</Button>
+                                          <ActionButton tone="success" size="sm" loading={isProcessingRequest === r.id} onClick={() => handleProcessUpgradeRequest(r.id, 'approve')}>승인</ActionButton>
                                         </Tooltip>
                                         <Tooltip content="요청을 거절하고 현재 등급 유지" delay={200}>
-                                          <Button size="sm" color="danger" variant="flat" className="h-7 px-2 text-[10px] font-bold rounded-lg" isLoading={isProcessingRequest === r.id} onClick={() => handleProcessUpgradeRequest(r.id, 'reject')}>거절</Button>
+                                          <ActionButton tone="danger" size="sm" loading={isProcessingRequest === r.id} onClick={() => handleProcessUpgradeRequest(r.id, 'reject')}>거절</ActionButton>
                                         </Tooltip>
                                       </div>
                                     ) : (
@@ -2689,7 +2617,7 @@ export default function Dashboard() {
                             </tbody>
                           </table>
                         </div>
-                      </Card>
+                      </div>
                     )}
                   </div>
 
@@ -2702,7 +2630,7 @@ export default function Dashboard() {
                       </div>
                       <span className="text-xs text-slate-400">총 {adminUsers.length}명</span>
                     </div>
-                    <Card className="bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden">
+                    <div className="bg-white border border-slate-100 rounded-xl shadow-sm overflow-hidden">
                       <div className="overflow-x-auto w-full">
                         <table className="w-full border-collapse text-left text-xs">
                           <thead>
@@ -2723,13 +2651,11 @@ export default function Dashboard() {
                                 <tr key={u.id} className="hover:bg-slate-50/50 transition-colors">
                                   <td className="p-3.5 font-mono font-bold text-slate-400">{u.id}</td>
                                   <td className="p-3.5 font-bold">{u.name}{isSelf && <span className="ml-1 text-[9px] text-brand-600 font-bold">(본인)</span>}</td>
-                                  <td className="p-3.5 text-slate-500">{u.affiliation || <span className="text-slate-300">—</span>}</td>
+                                  <td className="p-3.5 text-slate-500">{u.affiliation || <span className="text-slate-300">-</span>}</td>
                                   <td className="p-3.5 font-mono text-[10px]">{u.email}</td>
                                   <td className="p-3.5 text-slate-400">{formatDate(u.created_at || null)}</td>
                                   <td className="p-3.5">
-                                    <Chip size="sm" variant="flat" color={u.level === 4 ? 'danger' : u.level === 3 ? 'secondary' : u.level === 2 ? 'primary' : 'default'} className="font-bold px-1.5 h-5 text-[9px]">
-                                      {u.level === 4 ? '4-최고관리자' : u.level === 3 ? '3-고급사용자' : u.level === 2 ? '2-인증사용자' : '1-일반회원'}
-                                    </Chip>
+                                    <StatusBadge tone={u.level === 4 ? 'danger' : u.level === 3 ? 'violet' : u.level === 2 ? 'brand' : 'default'}>{u.level === 4 ? '4-최고관리자' : u.level === 3 ? '3-고급사용자' : u.level === 2 ? '2-인증사용자' : '1-일반회원'}</StatusBadge>
                                   </td>
                                   <td className="p-3.5 text-center">
                                     {isSelf ? (
@@ -2749,7 +2675,7 @@ export default function Dashboard() {
                           </tbody>
                         </table>
                       </div>
-                    </Card>
+                    </div>
                   </div>
 
                 </div>
@@ -2764,8 +2690,8 @@ export default function Dashboard() {
                 <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
 
                   {/* 작성 / 수정 폼 */}
-                  <Card className="lg:col-span-2 bg-white border border-slate-100 rounded-xl shadow-sm lg:sticky lg:top-8">
-                    <CardContent className="p-6 space-y-4 text-xs">
+                  <div className="lg:col-span-2 bg-white border border-slate-100 rounded-xl shadow-sm lg:sticky lg:top-8">
+                    <div className="p-6 space-y-4 text-xs">
                       <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                         <div className="flex items-center gap-2">
                           <Megaphone className="w-4 h-4 text-rose-500" />
@@ -2774,9 +2700,9 @@ export default function Dashboard() {
                           </h4>
                         </div>
                         {editingNotice && (
-                          <Button size="sm" variant="light" className="text-[10px] h-6 px-2 text-slate-400" onClick={() => setEditingNotice(null)}>
+                          <ActionButton tone="ghost" size="sm" onClick={() => setEditingNotice(null)}>
                             취소
-                          </Button>
+                          </ActionButton>
                         )}
                       </div>
 
@@ -2784,7 +2710,6 @@ export default function Dashboard() {
                         <div className="space-y-1.5">
                           <label className="font-bold text-slate-600">공지 제목</label>
                           <Input
-                            size="sm"
                             required
                             placeholder="공지사항 제목을 입력하세요"
                             value={editingNotice ? editNoticeTitle : newNoticeTitle}
@@ -2815,17 +2740,12 @@ export default function Dashboard() {
                             목록 최상단 고정 (중요 공지)
                           </label>
                         </div>
-                        <Button
-                          type="submit"
-                          color={editingNotice ? 'primary' : 'danger'}
-                          isLoading={isSavingNotice}
-                          className="w-full rounded-lg font-bold shadow-md text-white"
-                        >
+                        <ActionButton tone="primary" type="submit" loading={isSavingNotice} full>
                           {editingNotice ? '수정 저장' : '공지사항 등록'}
-                        </Button>
+                        </ActionButton>
                       </form>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
 
                   {/* 공지 목록 */}
                   <div className="lg:col-span-3 space-y-3">
@@ -2834,19 +2754,19 @@ export default function Dashboard() {
                       <span className="text-xs text-slate-400">총 {adminNotices.length}건</span>
                     </div>
                     {adminNotices.length === 0 ? (
-                      <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                        <CardContent className="p-10 text-center text-xs text-slate-400">등록된 공지사항이 없습니다.</CardContent>
-                      </Card>
+                      <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
+                        <div className="p-10 text-center text-xs text-slate-400">등록된 공지사항이 없습니다.</div>
+                      </div>
                     ) : (
                       <div className="space-y-2">
                         {adminNotices.map((n) => (
-                          <Card key={n.id} className={`border rounded-xl shadow-sm transition-all ${editingNotice?.id === n.id ? 'border-brand-300 bg-brand-50/20' : 'border-slate-100 bg-white'}`}>
-                            <CardContent className="p-4 text-xs">
+                          <div key={n.id} className={`border rounded-xl shadow-sm transition-all ${editingNotice?.id === n.id ? 'border-brand-300 bg-brand-50/20' : 'border-slate-100 bg-white'}`}>
+                            <div className="p-4 text-xs">
                               <div className="flex items-start justify-between gap-3">
                                 <div className="flex-1 min-w-0 space-y-1.5">
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     {n.is_pinned === 1 && (
-                                      <Chip size="sm" color="warning" variant="flat" className="h-5 text-[9px] font-bold px-1.5">📌 고정</Chip>
+                                      <StatusBadge tone="warning">📌 고정</StatusBadge>
                                     )}
                                     <span className="text-[10px] text-slate-400">{formatDate(n.created_at)}</span>
                                   </div>
@@ -2854,33 +2774,21 @@ export default function Dashboard() {
                                   <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">{n.content}</p>
                                 </div>
                                 <div className="flex items-center gap-1 flex-shrink-0">
-                                  <Tooltip content="공지사항 편집" delay={200}>
-                                    <Button
-                                      size="sm" variant="flat" color="primary" isIconOnly
-                                      className="rounded-lg w-8 h-8 min-w-0 p-0"
-                                      onClick={() => {
+                                  <IconAction tip="공지사항 편집" tone="brand" onClick={() => {
                                         setEditingNotice(n);
                                         setEditNoticeTitle(n.title);
                                         setEditNoticeContent(n.content);
                                         setEditNoticePinned(n.is_pinned === 1);
-                                      }}
-                                    >
+                                      }}>
                                       <Edit3 className="w-3.5 h-3.5" />
-                                    </Button>
-                                  </Tooltip>
-                                  <Tooltip content="공지사항 삭제" delay={200}>
-                                    <Button
-                                      size="sm" variant="flat" color="danger" isIconOnly
-                                      className="rounded-lg w-8 h-8 min-w-0 p-0"
-                                      onClick={() => handleDeleteNotice(n.id)}
-                                    >
+                                    </IconAction>
+                                  <IconAction tip="공지사항 삭제" tone="danger" onClick={() => handleDeleteNotice(n.id)}>
                                       <Trash2 className="w-3.5 h-3.5" />
-                                    </Button>
-                                  </Tooltip>
+                                    </IconAction>
                                 </div>
                               </div>
-                            </CardContent>
-                          </Card>
+                            </div>
+                          </div>
                         ))}
                       </div>
                     )}
@@ -2894,8 +2802,8 @@ export default function Dashboard() {
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
 
                   {/* Zero Trust 허용 도메인 */}
-                  <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-                    <CardContent className="p-6 space-y-4 text-xs">
+                  <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
+                    <div className="p-6 space-y-4 text-xs">
                       <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                         <Globe className="w-4 h-4 text-brand-500" />
                         <div>
@@ -2906,9 +2814,9 @@ export default function Dashboard() {
                       <form onSubmit={handleAddDomain} className="space-y-3">
                         <div className="space-y-1.5">
                           <label className="font-bold text-slate-600">이메일 도메인</label>
-                          <Input size="sm" required placeholder="예: dge.go.kr" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} className="w-full" />
+                          <Input required placeholder="예: dge.go.kr" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} className="w-full" />
                         </div>
-                        <Button type="submit" color="primary" variant="flat" className="w-full rounded-lg font-bold">도메인 등록</Button>
+                        <ActionButton tone="brand" type="submit" full>도메인 등록</ActionButton>
                       </form>
                       <div className="pt-3 border-t border-slate-100 space-y-2">
                         <label className="font-bold text-slate-500">현재 허용 도메인 ({adminDomains.length}개)</label>
@@ -2918,21 +2826,19 @@ export default function Dashboard() {
                           ) : adminDomains.map((d) => (
                             <div key={d.id} className="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg">
                               <span className="font-mono font-bold text-slate-700">{d.domain}</span>
-                              <Tooltip content="도메인 삭제" delay={200}>
-                                <Button size="sm" variant="light" color="danger" isIconOnly className="w-5 h-5 min-w-0 p-0 rounded-md" onClick={() => handleDeleteDomain(d.id)}>
+                              <IconAction tip="도메인 삭제" tone="danger" onClick={() => handleDeleteDomain(d.id)}>
                                   <Trash2 className="w-3 h-3" />
-                                </Button>
-                              </Tooltip>
+                                </IconAction>
                             </div>
                           ))}
                         </div>
                       </div>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
 
                   {/* 향후 설정 확장 영역 */}
-                  <Card className="bg-white border border-dashed border-slate-200 rounded-xl shadow-sm">
-                    <CardContent className="p-6 flex flex-col items-center justify-center gap-3 text-center min-h-[200px]">
+                  <div className="bg-white border border-dashed border-slate-200 rounded-xl shadow-sm">
+                    <div className="p-6 flex flex-col items-center justify-center gap-3 text-center min-h-[200px]">
                       <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center">
                         <Settings className="w-5 h-5 text-slate-300" />
                       </div>
@@ -2940,11 +2846,11 @@ export default function Dashboard() {
                         <p className="text-xs font-bold text-slate-400">추가 설정 영역</p>
                         <p className="text-[10px] text-slate-300 mt-1">향후 기능 확장 시 이 공간에 추가됩니다.</p>
                       </div>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
 
-                  <Card className="bg-white border border-dashed border-slate-200 rounded-xl shadow-sm">
-                    <CardContent className="p-6 flex flex-col items-center justify-center gap-3 text-center min-h-[200px]">
+                  <div className="bg-white border border-dashed border-slate-200 rounded-xl shadow-sm">
+                    <div className="p-6 flex flex-col items-center justify-center gap-3 text-center min-h-[200px]">
                       <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center">
                         <Terminal className="w-5 h-5 text-slate-300" />
                       </div>
@@ -2952,8 +2858,8 @@ export default function Dashboard() {
                         <p className="text-xs font-bold text-slate-400">시스템 로그</p>
                         <p className="text-[10px] text-slate-300 mt-1">향후 기능 확장 시 이 공간에 추가됩니다.</p>
                       </div>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
 
                 </div>
               )}
@@ -2973,8 +2879,8 @@ export default function Dashboard() {
       {/* 🗝 발급 키 1회 노출 모달 */}
       {showKeyResultModal && generatedKeyResult && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <Card className="max-w-md w-full border border-slate-200/40 shadow-2xl rounded-xl p-2 bg-white animate-fade-in">
-            <CardContent className="p-6 flex flex-col gap-4 text-xs">
+          <div className="max-w-md w-full border border-slate-200/40 shadow-2xl rounded-xl p-2 bg-white animate-fade-in">
+            <div className="p-6 flex flex-col gap-4 text-xs">
               <div className="flex items-center gap-2 text-brand-700 text-sm font-bold border-b border-slate-100 pb-3">
                 <ShieldCheck className="w-5 h-5 text-emerald-500" />
                 <span>API Key가 성공적으로 생성되었습니다</span>
@@ -2986,32 +2892,19 @@ export default function Dashboard() {
 
               <div className="bg-slate-50 border border-slate-100 p-3.5 rounded-xl flex items-center justify-between font-mono font-bold text-slate-800 break-all select-all">
                 <span>{generatedKeyResult}</span>
-                <Tooltip content={keyResultCopied ? '복사됨!' : 'API Key 클립보드에 복사'} delay={200}>
-                  <Button
-                    size="sm"
-                    color={keyResultCopied ? 'success' : 'primary'}
-                    variant={keyResultCopied ? 'flat' : 'light'}
-                    onClick={copyGeneratedKey}
-                    isIconOnly
-                    className="rounded-lg ml-2 flex-shrink-0"
-                  >
+                <IconAction tip={keyResultCopied ? '복사했습니다' : 'API 키 복사'} tone={keyResultCopied ? 'success' : 'brand'} onClick={copyGeneratedKey}>
                     {keyResultCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  </Button>
-                </Tooltip>
+                  </IconAction>
               </div>
 
-              <Button
-                color="primary"
-                className="w-full rounded-lg font-bold shadow-md shadow-primary/20"
-                onClick={() => {
+              <ActionButton tone="primary" onClick={() => {
                   setShowKeyResultModal(false);
                   setGeneratedKeyResult(null);
-                }}
-              >
+                }} full>
                 키 복사 완료 및 창 닫기
-              </Button>
-            </CardContent>
-          </Card>
+              </ActionButton>
+            </div>
+          </div>
         </div>
       )}
       {/* Floating Toast Notification */}
@@ -3044,6 +2937,9 @@ function fmtLinkDate(dateStr: string | null) {
   return new Date(utc).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+// 단축주소 목록을 한 번에 그리는 개수 (더 보기로 늘림)
+const LINK_PAGE = 50;
+
 const LinksTable = memo(function LinksTable({ links, copiedId, cannotEdit, actions }: {
   links: LinkItem[]; copiedId: number | null; cannotEdit: boolean; actions: LinkActions;
 }) {
@@ -3071,6 +2967,7 @@ const LinksTable = memo(function LinksTable({ links, copiedId, cannotEdit, actio
                   : <StatusBadge tone="default" tip="주소로 들어와도 원본으로 연결되지 않습니다">비활성</StatusBadge>}
                 {link.is_public === 1 && <StatusBadge tone="brand" tip="에듀링크 첫 화면 목록에 보입니다">목록 공개</StatusBadge>}
                 {link.password && <StatusBadge tone="violet" tip="숫자 6자리 비밀번호를 넣어야 연결됩니다">비밀번호</StatusBadge>}
+                {link.created_by === 'api' && <StatusBadge tone="default" tip="API 키로 외부 앱이 만든 주소입니다">API</StatusBadge>}
               </div>
             </td>
             <td className={TD}>

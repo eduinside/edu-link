@@ -1,7 +1,8 @@
 // src/client/pages/AdminHtmlShares.tsx
 // 최고관리자: 모든 HTML 공유 목록 · 신고 내역 · 공개 중지/해제 (docs/html-share-plan.md 4단계)
 import React, { useEffect, useState } from 'react';
-import { Button, Card, CardContent, Chip, Input } from '@heroui/react';
+import { Input } from '@heroui/react';
+import { ActionButton, IconAction, StatusBadge } from '../components/dash-ui';
 import { ExternalLink, Flag, Ban, CheckCircle2, RefreshCw } from 'lucide-react';
 import { fmtDate } from './PagesTab';
 
@@ -69,14 +70,14 @@ export default function AdminHtmlShares({ getHeaders, setSuccessMsg, setError }:
   const blocked = items.filter((s) => s.blocked === 1).length;
 
   return (
-    <Card className="bg-white border border-slate-100 rounded-xl shadow-sm">
-      <CardContent className="p-0">
+    <div className="bg-white border border-slate-100 rounded-xl shadow-sm">
+      <div className="p-0">
         <div className="px-4 py-3 border-b border-slate-100 flex items-center gap-3">
           <h3 className="font-bold text-slate-800 text-sm">HTML 공유 관리</h3>
           <span className="text-[11px] text-slate-400">전체 {items.length}개 · 신고 들어옴 {reported}개 · 공개 중지 {blocked}개</span>
-          <Button size="sm" variant="light" isIconOnly aria-label="새로 고침" className="ml-auto w-7 h-7 min-w-0" onClick={load}>
+          <IconAction tip="새로 고침" onClick={load}>
             <RefreshCw className="w-3.5 h-3.5" />
-          </Button>
+          </IconAction>
         </div>
         {loading ? (
           <p className="text-sm text-slate-400 text-center py-10">불러오는 중...</p>
@@ -120,17 +121,17 @@ export default function AdminHtmlShares({ getHeaders, setSuccessMsg, setError }:
                         <td className="p-3 whitespace-nowrap text-slate-400">{fmtDate(s.updated_at)}</td>
                         <td className="p-3 whitespace-nowrap">
                           {s.blocked === 1
-                            ? <Chip size="sm" color="danger" variant="flat" className="h-4 px-1.5 text-[9px] font-bold">공개 중지</Chip>
-                            : <Chip size="sm" color={s.is_public ? 'secondary' : 'default'} variant="flat" className="h-4 px-1.5 text-[9px] font-bold">{s.is_public ? '게시 중' : '미게시'}</Chip>}
+                            ? <StatusBadge tone="danger">공개 중지</StatusBadge>
+                            : <StatusBadge tone={s.is_public ? 'violet' : 'default'}>{s.is_public ? '게시 중' : '미게시'}</StatusBadge>}
                         </td>
                         <td className="p-3 pr-4">
                           <div className="flex items-center justify-end gap-1">
-                            <Button size="sm" variant="flat" isIconOnly aria-label="새 탭에서 열기" className="w-7 h-7 min-w-0" onClick={() => window.open(url, '_blank')}>
+                            <IconAction tip="새 탭에서 열기" onClick={() => window.open(url, '_blank')}>
                               <ExternalLink className="w-3 h-3" />
-                            </Button>
-                            <Button size="sm" variant="flat" color={openId === s.id ? 'primary' : 'default'} className="h-7 text-[11px]" startContent={<Flag className="w-3 h-3" />} onClick={() => toggleOpen(s)}>
+                            </IconAction>
+                            <ActionButton tone={openId === s.id ? 'primary' : 'soft'} size="sm" icon={<Flag className="w-3 h-3" />} onClick={() => toggleOpen(s)}>
                               신고·결정
-                            </Button>
+                            </ActionButton>
                           </div>
                         </td>
                       </tr>
@@ -161,18 +162,15 @@ export default function AdminHtmlShares({ getHeaders, setSuccessMsg, setError }:
                                 {s.blocked === 1 ? (
                                   <>
                                     <p className="text-slate-500">공개를 중지한 파일입니다. 사유: {s.blocked_reason || '(적지 않음)'}</p>
-                                    <Button size="sm" color="success" variant="flat" isLoading={busy} startContent={<CheckCircle2 className="w-3.5 h-3.5" />}
-                                      onClick={() => patch(s, { blocked: false, reset_reports: true }, '공개 중지를 풀었습니다.')}>공개 중지 풀기</Button>
+                                    <ActionButton tone="success" size="sm" icon={<CheckCircle2 className="w-3.5 h-3.5" />} loading={busy} onClick={() => patch(s, { blocked: false, reset_reports: true }, '공개 중지를 풀었습니다.')}>공개 중지 풀기</ActionButton>
                                   </>
                                 ) : (
                                   <>
-                                    <Input size="sm" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="공개 중지 사유 (올린 사람에게 보입니다)" />
+                                    <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="공개 중지 사유 (올린 사람에게 보입니다)" />
                                     <div className="flex gap-2">
-                                      <Button size="sm" color="danger" isLoading={busy} startContent={<Ban className="w-3.5 h-3.5" />}
-                                        onClick={() => patch(s, { blocked: true, reason }, '공개를 중지했습니다. 주소로 들어오면 공개 중지 안내가 나옵니다.')}>공개 중지</Button>
+                                      <ActionButton tone="danger-solid" size="sm" icon={<Ban className="w-3.5 h-3.5" />} loading={busy} onClick={() => patch(s, { blocked: true, reason }, '공개를 중지했습니다. 주소로 들어오면 공개 중지 안내가 나옵니다.')}>공개 중지</ActionButton>
                                       {s.report_count > 0 && (
-                                        <Button size="sm" variant="flat" isDisabled={busy}
-                                          onClick={() => patch(s, { reset_reports: true }, '문제없음으로 처리하고 신고를 비웠습니다.')}>문제없음 (신고 비우기)</Button>
+                                        <ActionButton tone="soft" size="sm" disabled={busy} onClick={() => patch(s, { reset_reports: true }, '문제없음으로 처리하고 신고를 비웠습니다.')}>문제없음 (신고 비우기)</ActionButton>
                                       )}
                                     </div>
                                   </>
@@ -189,7 +187,7 @@ export default function AdminHtmlShares({ getHeaders, setSuccessMsg, setError }:
             </table>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

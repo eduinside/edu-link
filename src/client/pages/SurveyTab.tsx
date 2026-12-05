@@ -484,7 +484,7 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, userEma
               {/* 제목 — 전체 폭 */}
               <div>
                 <label className="block font-bold text-slate-600 mb-1.5">제목 *</label>
-                <Input size="sm" value={formTitle} onChange={e => setFormTitle(e.target.value)} placeholder="설문 제목" className="w-full" />
+                <Input value={formTitle} onChange={e => setFormTitle(e.target.value)} placeholder="설문 제목" className="w-full" />
               </div>
 
               {/* 테마 선택 */}
@@ -615,11 +615,11 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, userEma
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="block font-bold text-slate-600 mb-1">커스텀 슬러그 (선택)</label>
-                        <Input size="sm" value={formCustomSlug} onChange={e => setFormCustomSlug(e.target.value)} placeholder="4~20자" />
+                        <Input value={formCustomSlug} onChange={e => setFormCustomSlug(e.target.value)} placeholder="4~20자" />
                       </div>
                       <div>
                         <label className="block font-bold text-slate-600 mb-1">비밀번호 (6자리, 선택)</label>
-                        <Input size="sm" value={formPassword} onChange={e => setFormPassword(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
+                        <Input value={formPassword} onChange={e => setFormPassword(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
                       </div>
                       <div>
                         <label className="block font-bold text-slate-600 mb-1">종료일 (선택)</label>
@@ -628,7 +628,7 @@ export default function SurveyTab({ getHeaders, setSuccessMsg, setError, userEma
                       </div>
                       <div>
                         <label className="block font-bold text-slate-600 mb-1">최대 응답 수</label>
-                        <Input size="sm" type="number" value={formResponseLimit} onChange={e => setFormResponseLimit(e.target.value)} placeholder="빈 값=무제한" />
+                        <Input type="number" value={formResponseLimit} onChange={e => setFormResponseLimit(e.target.value)} placeholder="빈 값=무제한" />
                       </div>
                     </div>
 
@@ -784,7 +784,7 @@ function QuestionEditor({ q, idx, total, onChange, onRemove, onMove }: QuestionE
         </div>
       ) : (
         <>
-          <Input size="sm" placeholder="질문 라벨 *" value={q.label} onChange={e => onChange({ label: e.target.value })} className="mb-2 w-full" />
+          <Input placeholder="질문 라벨 *" value={q.label} onChange={e => onChange({ label: e.target.value })} className="mb-2 w-full" />
 
           {/* 미디어 URL — 항상 표시 */}
           <div className="mb-2">
@@ -822,7 +822,7 @@ function QuestionEditor({ q, idx, total, onChange, onRemove, onMove }: QuestionE
           {q.type === 'rating' && (
             <div className="mt-1 flex items-center gap-2">
               <label className="text-[11px] font-bold text-slate-600">척도 최댓값</label>
-              <Input size="sm" type="number" className="w-20" value={String(q.scale || 5)}
+              <Input type="number" className="w-20" value={String(q.scale || 5)}
                 onChange={e => onChange({ scale: Math.max(2, Math.min(10, Number(e.target.value) || 5)) })} />
             </div>
           )}
