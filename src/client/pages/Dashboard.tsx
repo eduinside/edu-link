@@ -48,6 +48,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import SurveyTab from './SurveyTab';
 import PagesTab from './PagesTab';
 import HtmlShareTab from './HtmlShareTab';
+import GuideTab from './GuideTab';
+import NoticesTab from './NoticesTab';
 import AdminHtmlShares from './AdminHtmlShares';
 import { FileCode2 } from 'lucide-react';
 import { FileText } from 'lucide-react';
@@ -269,7 +271,6 @@ export default function Dashboard() {
 
   // 활용방법 / 공지사항 상태
   const [dashboardNotices, setDashboardNotices] = useState<Notice[]>([]);
-  const [expandedNoticeId, setExpandedNoticeId] = useState<number | null>(null);
 
   // 모의 테스트용 권한 상태
   const [mockRole, setMockRole] = useState<string | null>(localStorage.getItem('mock_role'));
@@ -2166,306 +2167,20 @@ export default function Dashboard() {
             </div>
           )}
 
-          {/* 활용방법 탭 */}
+          {/* 활용방법 탭 (GuideTab.tsx) */}
           {activeTab === 'guide' && (
-            <div className="space-y-6 animate-fade-in max-w-3xl">
-              <div className="bg-gradient-to-r from-blue-600 to-brand-600 p-8 rounded-xl text-white space-y-2.5 shadow-lg shadow-brand-100/50">
-                <h3 className="text-xl font-bold font-sans">에듀링크(edu-link) 활용방법</h3>
-                <p className="text-xs text-brand-100 leading-relaxed">
-                  단축주소·설문지·페이지 생성부터 API 연동까지, 에듀링크의 주요 기능을 한눈에 확인하세요.
-                </p>
-              </div>
-
-              {/* 회원 등급 안내 */}
-              <div className="bg-white border border-slate-100 rounded-xl p-8 space-y-4 shadow-sm">
-                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-brand-100 text-brand-600 flex items-center justify-center text-xs font-bold">★</span>
-                  회원 등급 안내
-                </h4>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 text-slate-500">
-                        <th className="text-left px-3 py-2 rounded-l-lg font-semibold">등급</th>
-                        <th className="text-left px-3 py-2 font-semibold">단축주소</th>
-                        <th className="text-left px-3 py-2 font-semibold">설문지</th>
-                        <th className="text-left px-3 py-2 font-semibold">페이지</th>
-                        <th className="text-left px-3 py-2 font-semibold">API 연동</th>
-                        <th className="text-left px-3 py-2 rounded-r-lg font-semibold">관리</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-50">
-                      <tr className="text-slate-600">
-                        <td className="px-3 py-2.5 font-semibold">
-                          <span className="inline-flex items-center gap-1">
-                            <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center text-[10px] font-bold">1</span>
-                            일반 회원
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                      </tr>
-                      <tr className="text-slate-600">
-                        <td className="px-3 py-2.5 font-semibold">
-                          <span className="inline-flex items-center gap-1">
-                            <span className="w-4 h-4 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px] font-bold">2</span>
-                            인증 회원
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                      </tr>
-                      <tr className="text-slate-600">
-                        <td className="px-3 py-2.5 font-semibold">
-                          <span className="inline-flex items-center gap-1">
-                            <span className="w-4 h-4 rounded-full bg-brand-100 text-brand-600 flex items-center justify-center text-[10px] font-bold">3</span>
-                            고급사용자
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 생성·관리</td>
-                        <td className="px-3 py-2.5 text-green-600">✓ API Key</td>
-                        <td className="px-3 py-2.5 text-slate-400">-</td>
-                      </tr>
-                      <tr className="text-slate-600">
-                        <td className="px-3 py-2.5 font-semibold">
-                          <span className="inline-flex items-center gap-1">
-                            <span className="w-4 h-4 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-[10px] font-bold">4</span>
-                            최고관리자
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 전체 관리</td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 전체 관리</td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 전체 관리</td>
-                        <td className="px-3 py-2.5 text-green-600">✓ API Key</td>
-                        <td className="px-3 py-2.5 text-green-600">✓ 전체 권한</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  등급 상향은 대시보드 우측 하단의 <span className="font-semibold text-brand-500">등급업 신청</span> 버튼을 통해 요청할 수 있습니다.
-                </p>
-              </div>
-
-              {/* 단축주소 기능 */}
-              <div className="bg-white border border-slate-100 rounded-xl p-8 space-y-5 shadow-sm">
-                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-brand-100 text-brand-600 flex items-center justify-center text-xs font-bold">🔗</span>
-                  단축주소 기능
-                </h4>
-                <div className="space-y-4 text-xs text-slate-700">
-                  <div className="border-l-4 border-brand-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">단축주소 생성</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      대시보드 메인 화면의 주소 입력란에 원본 URL을 입력 후 '단축주소 생성' 버튼을 클릭합니다. 6자리 랜덤 슬러그가 자동 부여되며, 원하는 키워드(한글 포함)를 직접 지정할 수도 있습니다. og:title / &lt;title&gt; 태그 기반으로 페이지 제목이 자동 추출됩니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-brand-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">비밀번호 및 만료일</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      6자리 숫자 PIN으로 링크를 보호하거나, 특정 일시 이후 자동 비활성화되는 만료일을 설정할 수 있습니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-brand-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">접속 통계 및 QR 코드</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      링크별 일별 클릭 수를 30일 바 차트로 확인할 수 있으며, QR 코드 뷰어에서 이미지 다운로드·공유도 지원합니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-brand-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">공개 목록 노출</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      링크를 '공개'로 설정하면 에듀링크 메인 페이지의 최근 링크 목록에 표시됩니다. '비공개'로 설정하면 URL을 아는 사람만 접속할 수 있습니다.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* 설문지 기능 */}
-              <div className="bg-white border border-slate-100 rounded-xl p-8 space-y-5 shadow-sm">
-                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center text-xs font-bold">📋</span>
-                  설문지 기능 <span className="text-[10px] bg-brand-50 text-brand-500 px-2 py-0.5 rounded-full font-semibold">Lv.3 이상</span>
-                </h4>
-                <div className="space-y-4 text-xs text-slate-700">
-                  <div className="border-l-4 border-purple-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">설문지 생성</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      '설문 관리' 탭에서 설문을 생성하면 단축주소와 동일한 슬러그 패턴(예: dgedu.link/내슬러그)으로 공유할 수 있습니다. 응답자는 URL 이동 없이 같은 페이지에서 설문을 완료합니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-purple-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">질문 유형</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      단답형 · 장문형 · 단일선택 · 다중선택 · 만족도(1~5 / 1~7) · 전화번호 · 이메일 · 주소(카카오 우편번호) 등 8가지 질문 유형을 지원합니다. 각 질문에 설명과 미디어(YouTube·이미지·동영상)를 첨부할 수 있습니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-purple-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">고급 설정</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      비밀번호 보호, 종료일(자동 마감), 최대 응답 수, 브라우저당 1회 응답 제한, 비활성 안내 문구, 커스텀 슬러그 등을 설정할 수 있습니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-purple-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">테마 선택</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      인디고 · 에메랄드 · 로즈 · 앰버 · 스카이 5가지 색상 테마 중 선택하여 설문 페이지의 분위기를 맞출 수 있습니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-purple-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">응답 수집 및 내보내기</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      대시보드 설문 관리 탭에서 누적 응답 수가 30초마다 자동 갱신되며, '결과 보기'를 클릭하면 응답 그리드를 확인할 수 있습니다. CSV 다운로드 기능으로 엑셀에서도 분석이 가능합니다.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* 페이지 기능 */}
-              <div className="bg-white border border-slate-100 rounded-xl p-8 space-y-5 shadow-sm">
-                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-sky-100 text-sky-600 flex items-center justify-center text-xs font-bold">🌐</span>
-                  페이지 기능 <span className="text-[10px] bg-brand-50 text-brand-500 px-2 py-0.5 rounded-full font-semibold">Lv.3 이상</span>
-                </h4>
-                <div className="space-y-4 text-xs text-slate-700">
-                  <div className="border-l-4 border-sky-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">페이지(사이트) 만들기</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      '페이지 관리' 탭에서 회원당 여러 개의 사이트를 만들 수 있습니다. 단축주소와 동일한 슬러그 풀을 공유하여 dgedu.link/내슬러그로 공개되며, 최상위 페이지 아래 1단계 하위 페이지까지 만들 수 있습니다(예: dgedu.link/우리반/공지사항).
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-sky-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">전용 편집기</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      페이지별 전용 편집 화면에서 좌측 페이지 트리, 가운데 콘텐츠 편집, 우측 실시간 미리보기를 함께 보며 작업합니다. 입력 내용은 자동 저장됩니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-sky-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">콘텐츠 구성 요소</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      본문(서식 있는 텍스트) · 제목(강조색 배경 옵션) · 이미지(업로드 시 자동 최적화) · 유튜브 영상 · 버튼/링크 · 구분선 · 임베드(외부 서비스 HTML 삽입) 등 다양한 콘텐츠 블록을 순서대로 배치할 수 있습니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-sky-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">저장과 게시는 별개</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      편집 중인 내용은 자동으로 저장되지만 실제 방문자에게는 보이지 않습니다. 화면 상단의 '게시' 버튼을 눌러야 그 시점의 내용이 실제 공개 주소에 반영됩니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-sky-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">디자인 설정</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      색상 테마, 다양한 한글 글꼴(고딕·명조·디스플레이·손글씨·고정폭), 메뉴 위치(상단·좌측·우측)를 페이지별로 자유롭게 설정할 수 있습니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-sky-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">관리 및 통계</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      '페이지 관리' 탭에서 생성일·최종수정일·누적 클릭 수를 확인하고, QR 코드 다운로드와 공개/비공개 전환도 지원합니다. 이미지 업로드는 등급별로 파일당 용량과 일일 업로드 개수 제한이 적용됩니다.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* API 연동 */}
-              <div className="bg-white border border-slate-100 rounded-xl p-8 space-y-5 shadow-sm">
-                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-green-100 text-green-600 flex items-center justify-center text-xs font-bold">⚡</span>
-                  개발자 도구 (API 연동) <span className="text-[10px] bg-brand-50 text-brand-500 px-2 py-0.5 rounded-full font-semibold">Lv.3 이상</span>
-                </h4>
-                <div className="space-y-4 text-xs text-slate-700">
-                  <div className="border-l-4 border-green-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">API Key 발급</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      '개발자 도구' 탭에서 고유 API Key를 발급받아 외부 시스템에서 단축주소를 프로그래밍 방식으로 생성·조회·삭제할 수 있습니다. API 호출은 분당 15회로 제한됩니다.
-                    </p>
-                  </div>
-                  <div className="border-l-4 border-green-400 pl-4 py-1 space-y-1">
-                    <h5 className="font-bold text-slate-800">주요 엔드포인트</h5>
-                    <p className="text-slate-500 leading-relaxed">
-                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">GET /api/v1/links</code> - 내 단축주소 목록<br/>
-                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">POST /api/v1/links</code> - 단축주소 생성<br/>
-                      <code className="bg-slate-50 px-1.5 py-0.5 rounded text-[11px] font-mono">DELETE /api/v1/links/:id</code> - 단축주소 삭제<br/>
-                      상세 명세는 개발자 도구 탭의 'API 문서' 링크를 참고하세요.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <GuideTab
+              level={user?.level ?? 1}
+              goTab={(t) => {
+                if (t === 'notices') fetchNotices();
+                if (t === 'profile' && user) { setNewProfileName(user.name); setNewProfileAffiliation(user.affiliation || ''); }
+                setActiveTab(t);
+              }}
+            />
           )}
 
-          {/* 공지사항 탭 */}
-          {activeTab === 'notices' && (
-            <div className="space-y-6 animate-fade-in">
-              <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                <Megaphone className="w-4 h-4 text-purple-600" />
-                <h4 className="font-bold text-sm text-slate-800">에듀링크 공지사항</h4>
-              </div>
-
-              {dashboardNotices.length === 0 ? (
-                <div className="bg-white border border-slate-100 rounded-xl py-16 shadow-sm">
-                  <div className="text-center flex flex-col items-center gap-2">
-                    <Megaphone className="w-12 h-12 text-slate-200" />
-                    <p className="text-xs text-slate-400 font-medium">등록된 공지사항이 아직 존재하지 않습니다.</p>
-                  </div>
-                </div>
-              ) : (
-                <div className="max-w-3xl space-y-3">
-                  {dashboardNotices.map((notice) => {
-                    const isExpanded = expandedNoticeId === notice.id;
-                    return (
-                      <div 
-                        key={notice.id} 
-                        className={`border transition-all duration-300 rounded-xl cursor-pointer shadow-sm
-                          ${notice.is_pinned ? 'bg-amber-50/20 border-amber-100' : 'bg-white border-slate-100'}
-                          ${isExpanded ? 'ring-1 ring-brand-200 border-brand-200' : ''}
-                        `}
-                        onClick={() => setExpandedNoticeId(isExpanded ? null : notice.id)}
-                      >
-                        <div className="p-4 flex flex-col gap-2">
-                          <div className="flex items-start justify-between gap-2 text-xs">
-                            <div className="flex-1 space-y-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                {notice.is_pinned === 1 && (
-                                  <StatusBadge tone="warning">📌 중요 고정</StatusBadge>
-                                )}
-                                <span className="text-[10px] text-slate-400 font-medium">
-                                  등록일시: {formatDate(notice.created_at)}
-                                </span>
-                              </div>
-                              <h4 className="font-bold text-slate-800">
-                                {notice.title}
-                              </h4>
-                            </div>
-                            <IconAction tip={isExpanded ? '접기' : '본문 펼치기'} onClick={(e) => {
-                                  e.stopPropagation();
-                                  setExpandedNoticeId(isExpanded ? null : notice.id);
-                                }}>
-                                {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
-                              </IconAction>
-                          </div>
-
-                          {isExpanded && (
-                            <div className="mt-2 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600 leading-relaxed whitespace-pre-line animate-fade-in">
-                              {notice.content}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+          {/* 공지사항 탭 (NoticesTab.tsx) */}
+          {activeTab === 'notices' && <NoticesTab notices={dashboardNotices} />}
 
           {/* 최고관리자 탭 */}
           {activeTab === 'admin' && user?.level === 4 && (
