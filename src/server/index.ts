@@ -2207,6 +2207,9 @@ app.get('/media/*', async (c) => {
     obj.writeHttpMetadata(headers);
     headers.set('etag', obj.httpEtag);
     headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    // 파일 블록(sites/{id}/files/…)은 dgedu.link 원본에서 서빙되므로 형식 추측·문서 열기를 막는다
+    headers.set('X-Content-Type-Options', 'nosniff');
+    if (key.includes('/files/')) headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
     return new Response(obj.body, { headers });
 });
 

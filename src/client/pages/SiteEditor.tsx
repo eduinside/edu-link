@@ -9,8 +9,19 @@ import { Button, Chip, Input, Tooltip } from '@heroui/react';
 import {
   ChevronLeft, Plus, Trash2, Edit3, Check, X, Home, FileText, MonitorPlay,
   Heading, Image as ImageIcon, Link as LinkIcon, Minus, ArrowUp, ArrowDown,
-  Palette, Rocket, ExternalLink, Copy, Loader2, Monitor, Smartphone, CornerDownRight, RefreshCw, Code,
+  Palette, Rocket, ExternalLink, Copy, Loader2, Monitor, Smartphone, CornerDownRight, RefreshCw, Code, Paperclip,
 } from 'lucide-react';
+
+// 파일 블록: 파일당 10MB, 페이지당 1개 (서버 routes/sites.ts FILE_* 와 맞출 것)
+const FILE_MAX_MB = 10;
+const FILE_ACCEPT = '.pdf,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.show,.cell,.odt,.ods,.odp,.rtf,.txt,.csv,.zip,.7z,.jpg,.jpeg,.png,.gif,.webp,.mp3,.m4a,.wav,.mp4';
+type UploadedFile = { url: string; name: string; size: number };
+function formatBytes(n: number): string {
+  if (!(n > 0)) return '';
+  if (n < 1024) return `${n}B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)}KB`;
+  return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')}MB`;
+}
 
 interface SiteDetail {
   id: number; title: string; theme: string; is_public: number;
@@ -306,6 +317,29 @@ export default function SiteEditor() {
     input.click();
   });
 
+  const uploadFile = (): Promise<UploadedFile | null> => new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = FILE_ACCEPT;
+    input.onchange = async () => {
+      const file = input.files?.[0]; if (!file) return resolve(null);
+      if (file.size > FILE_MAX_MB * 1024 * 1024) {
+        showToast('err', `파일 크기는 ${FILE_MAX_MB}MB 이하여야 합니다. (지금 ${formatBytes(file.size)})`);
+        return resolve(null);
+      }
+      markSaving();
+      try {
+        const fd = new FormData(); fd.append('file', file);
+        const h: any = {}; if (mockRole) h['x-mock-role'] = mockRole;
+        const res = await fetch(`/api/sites/${siteId}/files`, { method: 'POST', headers: h, body: fd });
+        const data = await res.json();
+        if (data.success) { markSaved(); resolve({ url: data.url, name: data.name, size: data.size }); }
+        else { markError(data.error); showToast('err', data.error || '올리기 실패'); resolve(null); }
+      } catch { markError('업로드 오류'); resolve(null); }
+    };
+    input.click();
+  });
+  const hasFileSection = sections.some(s => s.type === 'file');
+
   // ─────────── 게시 ───────────
   const publish = async () => {
     setPublishing(true);
@@ -443,6 +477,11 @@ export default function SiteEditor() {
                 <AddBtn onClick={() => addSection('text', { text: '', format: 'markdown' })} icon={<FileText className="w-3.5 h-3.5" />} tooltip="본문에 들어갈 텍스트 단락 추가 (마크다운 지원)">본문</AddBtn>
                 <AddBtn onClick={() => addSection('heading', { text: '제목', level: 2, bg: false })} icon={<Heading className="w-3.5 h-3.5" />} tooltip="텍스트 단락들을 나눌 대/소제목 섹션 추가">제목</AddBtn>
                 <AddBtn onClick={async () => { const u = await uploadImage(); if (u) addSection('image', { url: u, alt: '', width: 'normal' }); }} icon={<ImageIcon className="w-3.5 h-3.5" />} tooltip="기기에 소장한 사진/이미지 파일 삽입">이미지</AddBtn>
+                <AddBtn
+                  disabled={hasFileSection}
+                  onClick={async () => { const f = await uploadFile(); if (f) addSection('file', { ...f, caption: '' }); }}
+                  icon={<Paperclip className="w-3.5 h-3.5" />}
+                  tooltip={hasFileSection ? '이 페이지에는 파일 블록이 이미 있습니다 (페이지당 1개)' : `방문자가 내려받을 파일 올리기 (${FILE_MAX_MB}MB까지, 페이지당 1개)`}>파일</AddBtn>
                 <AddBtn color="danger" onClick={() => addSection('youtube', { url: '' })} icon={<MonitorPlay className="w-3.5 h-3.5" />} tooltip="유튜브 비디오 플레이어 삽입">유튜브</AddBtn>
                 <AddBtn onClick={() => addSection('link', { label: '버튼', url: '', style: 'button', newTab: true })} icon={<LinkIcon className="w-3.5 h-3.5" />} tooltip="외부 링크 혹은 타 페이지 연결 버튼 추가">버튼</AddBtn>
                 <AddBtn onClick={() => addSection('embed', { html: '' })} icon={<Code className="w-3.5 h-3.5" />} tooltip="구글 폼/지도/패들릿 등 외부 HTML 아이프레임(iframe) 삽입">임베드</AddBtn>
@@ -454,6 +493,7 @@ export default function SiteEditor() {
                   <SectionCard key={sec.id} sec={sec} idx={idx} total={sections.length}
                     onSave={(content) => patchSectionContent(sec, content)}
                     onUpload={uploadImage}
+                    onUploadFile={uploadFile}
                     onDelete={() => setConfirmDel({ kind: 'section', id: sec.id, label: '이 섹션' })}
                     onMove={(d) => moveSection(idx, d)} />
                 ))}
@@ -525,13 +565,14 @@ function SaveIndicator({ state, at }: { state: SaveState; at: string }) {
   return null;
 }
 
-function AddBtn({ children, icon, onClick, color, tooltip }: { children: React.ReactNode; icon: React.ReactNode; onClick: () => void; color?: any; tooltip?: string }) {
+function AddBtn({ children, icon, onClick, color, tooltip, disabled }: { children: React.ReactNode; icon: React.ReactNode; onClick: () => void; color?: any; tooltip?: string; disabled?: boolean }) {
   const btn = (
     <Button
       size="sm"
       variant="flat"
       color={color}
       onClick={onClick}
+      isDisabled={disabled}
       className="border border-slate-200/80 shadow-sm hover:shadow hover:bg-slate-100 transition-all font-semibold"
       startContent={icon}
     >
@@ -539,7 +580,8 @@ function AddBtn({ children, icon, onClick, color, tooltip }: { children: React.R
     </Button>
   );
   if (tooltip) {
-    return <Tooltip content={tooltip} delay={200}>{btn}</Tooltip>;
+    // 막힌 버튼에도 말풍선이 뜨도록 span 으로 감싼다
+    return <Tooltip content={tooltip} delay={200}>{disabled ? <span className="inline-flex">{btn}</span> : btn}</Tooltip>;
   }
   return btn;
 }
@@ -589,11 +631,11 @@ function IconBtn({ children, onClick, disabled, danger, title }: { children: Rea
   return btn;
 }
 
-const SEC_LABEL: Record<string, string> = { text: '본문', youtube: '유튜브', heading: '제목', divider: '구분선', link: '버튼/링크', image: '이미지', embed: '임베드(HTML)' };
+const SEC_LABEL: Record<string, string> = { text: '본문', youtube: '유튜브', heading: '제목', divider: '구분선', link: '버튼/링크', image: '이미지', embed: '임베드(HTML)', file: '파일' };
 
-function SectionCard({ sec, idx, total, onSave, onUpload, onDelete, onMove }: {
+function SectionCard({ sec, idx, total, onSave, onUpload, onUploadFile, onDelete, onMove }: {
   sec: SectionItem; idx: number; total: number;
-  onSave: (content: any) => void; onUpload: () => Promise<string | null>; onDelete: () => void; onMove: (d: -1 | 1) => void;
+  onSave: (content: any) => void; onUpload: () => Promise<string | null>; onUploadFile: () => Promise<UploadedFile | null>; onDelete: () => void; onMove: (d: -1 | 1) => void;
 }) {
   return (
     <div className="border border-slate-200/80 hover:border-slate-300 shadow-sm hover:shadow rounded-xl p-4 bg-white transition-all">
@@ -604,12 +646,12 @@ function SectionCard({ sec, idx, total, onSave, onUpload, onDelete, onMove }: {
         <IconBtn disabled={idx === total - 1} onClick={() => onMove(1)} title="아래로 이동"><ArrowDown className="w-4 h-4" /></IconBtn>
         <IconBtn onClick={onDelete} danger title="삭제"><Trash2 className="w-4 h-4" /></IconBtn>
       </div>
-      <SectionBody sec={sec} onSave={onSave} onUpload={onUpload} />
+      <SectionBody sec={sec} onSave={onSave} onUpload={onUpload} onUploadFile={onUploadFile} />
     </div>
   );
 }
 
-function SectionBody({ sec, onSave, onUpload }: { sec: SectionItem; onSave: (c: any) => void; onUpload: () => Promise<string | null> }) {
+function SectionBody({ sec, onSave, onUpload, onUploadFile }: { sec: SectionItem; onSave: (c: any) => void; onUpload: () => Promise<string | null>; onUploadFile: () => Promise<UploadedFile | null> }) {
   const c = sec.content || {};
 
   if (sec.type === 'text') return <TextBody value={c.text ?? ''} onSave={(t) => onSave({ text: t, format: 'markdown' })} />;
@@ -681,6 +723,26 @@ function SectionBody({ sec, onSave, onUpload }: { sec: SectionItem; onSave: (c: 
       </div>
     </div>
   );
+
+  if (sec.type === 'file') {
+    const m = String(c.name || '').toLowerCase().match(/\.([a-z0-9]{1,5})$/);
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-[11px] font-extrabold shrink-0">{m ? m[1].toUpperCase() : <Paperclip className="w-5 h-5" />}</div>
+          <div className="flex-1 min-w-0">
+            <a href={c.url} download={c.name} className="block text-sm font-semibold text-slate-700 truncate hover:text-blue-600">{c.name || '파일'}</a>
+            <span className="text-xs text-slate-400">{formatBytes(Number(c.size) || 0)}</span>
+          </div>
+          <Button size="sm" variant="flat" onClick={async () => { const f = await onUploadFile(); if (f) onSave({ ...c, ...f }); }} startContent={<Edit3 className="w-3.5 h-3.5" />}>파일 바꾸기</Button>
+        </div>
+        <input className="w-full text-sm border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-400"
+          defaultValue={c.caption ?? ''} placeholder="파일 설명 (선택, 예: 3월 가정통신문)" maxLength={300}
+          onBlur={(e) => { const v = e.target.value.trim(); if (v !== (c.caption ?? '')) onSave({ ...c, caption: v }); }} />
+        <p className="text-[11px] text-slate-400">방문자 화면에 '내려받기' 단추로 보입니다. 파일은 {FILE_MAX_MB}MB까지, 페이지마다 1개 올릴 수 있습니다.</p>
+      </div>
+    );
+  }
 
   return null;
 }

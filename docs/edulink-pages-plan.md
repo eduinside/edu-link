@@ -497,3 +497,15 @@ wrangler d1 execute edu-link-db --remote --file=migrations/0011_publish_model.sq
 ---
 *v2.1 — 2026-07-06 사용성 및 디자인 고도화(Step 18 및 추가 개선사항 피드백 반영) 내역 추가.*
 
+
+## 14. 파일 블록 (2026-12-05)
+
+페이지에 파일 하나를 올려 방문자가 내려받게 하는 섹션 `file`.
+
+- **제한**: 파일당 10MB, **페이지당 1개**(섹션 추가 시 서버가 확인, 편집기도 버튼을 막음). Lv.3 하루 10개, Lv.4 무제한(KV `file_quota:{userId}:{KST날짜}`).
+- **허용 확장자(화이트리스트)**: 문서 `pdf hwp hwpx doc docx xls xlsx ppt pptx show cell odt ods odp rtf txt csv`, 압축 `zip 7z`, 그림 `jpg jpeg png gif webp`, 소리·영상 `mp3 m4a wav mp4`. html·svg·실행 파일은 받지 않음(dgedu.link 원본에서 서빙되므로).
+- **업로드**: `POST /api/sites/:id/files` multipart `file` → R2 키 `sites/{siteId}/files/{uuid}` (원래 이름은 키에 넣지 않음). R2 `httpMetadata.contentDisposition = attachment; filename*=UTF-8''…` 로 저장해 항상 내려받기로 열리게 함. 응답 `{ url, name, size }`.
+- **서빙**: 기존 `/media/*` 그대로 + `X-Content-Type-Options: nosniff`. 위험하지 않은 MIME 만 그대로 두고 그 밖은 `application/octet-stream`.
+- **섹션 content**: `{ url, name, size, caption }`. url 은 `/media/sites/{그 페이지의 siteId}/files/…` 만 허용(다른 사이트 파일 가리키기 차단).
+- **정리**: 섹션 삭제·파일 교체·페이지 삭제 때 R2 객체도 지움. 사이트 삭제는 기존 `sites/{id}/` 일괄 삭제로 함께 지워짐.
+- **렌더**: 파일 아이콘·이름·크기·설명 + '내려받기' 버튼 카드.

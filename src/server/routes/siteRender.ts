@@ -108,6 +108,13 @@ function linkifyRawUrls(html: string): string {
     return parts.join('');
 }
 
+function formatBytes(n: number): string {
+    if (!(n > 0)) return '';
+    if (n < 1024) return `${n}B`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)}KB`;
+    return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')}MB`;
+}
+
 function renderSection(type: string, content: any): string {
     if (type === 'text') {
         let body = content?.format === 'plain'
@@ -152,6 +159,18 @@ function renderSection(type: string, content: any): string {
         const cap = content?.caption ? `<figcaption>${escapeHtml(content.caption)}</figcaption>` : '';
         const w = ['full', 'wide', 'normal'].includes(content?.width) ? content.width : 'normal';
         return `<section class="sec sec-image img-${w}"><figure><img src="${escapeHtml(url)}" alt="${alt}" loading="lazy">${cap}</figure></section>`;
+    }
+    if (type === 'file') {
+        const url = String(content?.url ?? '');
+        if (!/^\/media\/sites\/\d+\/files\/[A-Za-z0-9-]+$/.test(url)) return '';
+        const name = String(content?.name ?? '') || '파일';
+        const m = name.toLowerCase().match(/\.([a-z0-9]{1,5})$/);
+        const ext = m ? m[1].toUpperCase() : 'FILE';
+        const size = formatBytes(Number(content?.size) || 0);
+        const cap = content?.caption ? `<p class="file-cap">${escapeHtml(content.caption)}</p>` : '';
+        return `<section class="sec sec-file"><div class="file-card"><span class="file-ext" aria-hidden="true">${escapeHtml(ext)}</span>`
+            + `<div class="file-info"><span class="file-name">${escapeHtml(name)}</span>${size ? `<span class="file-size">${size}</span>` : ''}${cap}</div>`
+            + `<a class="btn file-dl" href="${escapeHtml(url)}" download="${escapeHtml(name)}">내려받기</a></div></section>`;
     }
     return '';
 }
@@ -347,6 +366,14 @@ ${t.googleFontLink}
   .sec-image img { width:100%; border-radius:12px; display:block; }
   .sec-image.img-normal { max-width:480px; } .sec-image.img-wide { max-width:680px; } .sec-image.img-full { max-width:100%; }
   .sec-image figcaption { color:var(--c-muted); font-size:.85rem; margin-top:6px; text-align:center; }
+  .file-card { display:flex; align-items:center; gap:14px; border:1px solid var(--c-border); border-radius:12px; padding:14px 16px; background:var(--c-bg); }
+  .file-ext { flex-shrink:0; width:48px; height:48px; border-radius:10px; background:var(--c-primary); color:#fff; font-size:.72rem; font-weight:800; display:flex; align-items:center; justify-content:center; letter-spacing:.02em; }
+  .file-info { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .file-name { font-weight:700; color:var(--c-text); overflow-wrap:anywhere; }
+  .file-size { font-size:.8rem; color:var(--c-muted); }
+  .file-cap { margin:4px 0 0; font-size:.88rem; color:var(--c-muted); }
+  .sec-file .file-dl { flex-shrink:0; display:inline-block; background:var(--c-primary); color:#fff; padding:9px 18px; border-radius:10px; text-decoration:none; font-weight:600; font-size:.92rem; }
+  @media (max-width:480px) { .file-card { flex-wrap:wrap; } .sec-file .file-dl { width:100%; text-align:center; } }
   .yt { position:relative; width:100%; padding-top:56.25%; border-radius:12px; overflow:hidden; background:#000; }
   .yt iframe { position:absolute; inset:0; width:100%; height:100%; }
   .site-footer { text-align: center; color: #94A3B8; font-size: 10px; padding: 24px 20px; border-top: 1px solid var(--c-border); margin-top: 64px; opacity: 0.85; }

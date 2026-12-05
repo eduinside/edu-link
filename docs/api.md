@@ -304,10 +304,11 @@ UTF-8 BOM CSV 파일 다운로드. 첫 행은 `제출일시, 질문1, 질문2, .
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| POST | `/api/pages/:id/sections` | 섹션 추가 (type: text·heading·image·youtube·link·embed·divider) |
-| PATCH | `/api/sections/:id` | 섹션 content 수정 |
-| DELETE | `/api/sections/:id` | 섹션 삭제 (image면 R2 객체도 삭제) |
+| POST | `/api/pages/:id/sections` | 섹션 추가 (type: text·heading·image·youtube·link·embed·divider·file). `file` 은 페이지당 1개(넘으면 400, 방금 올린 객체 삭제) |
+| PATCH | `/api/sections/:id` | 섹션 content 수정 (image·file 교체 시 이전 R2 객체 삭제) |
+| DELETE | `/api/sections/:id` | 섹션 삭제 (image·file 이면 R2 객체도 삭제) |
 | POST | `/api/sections/reorder` | 페이지 내 섹션 정렬 `{ page_id, order: [id, ...] }` |
+| POST | `/api/sites/:id/files` | 파일 블록용 업로드. multipart `file`, 10MB까지, 확장자 화이트리스트(문서·zip·7z·그림·mp3·m4a·wav·mp4). R2 `sites/{id}/files/{uuid}`, `Content-Disposition: attachment`. Lv.3 하루 10개(KV `file_quota:{userId}:{KST날짜}`), Lv.4 무제한. 응답 `{ url, name, size, remaining }` |
 
 > 공개 페이지는 별도 인증 없이 `GET /{siteSlug}[/{상위}[/{하위}]]`로 게시 스냅샷을 서빙합니다(§리다이렉트 참조).
 

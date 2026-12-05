@@ -563,9 +563,9 @@ export function registerPageRoutes(api: ApiApp) {
             const allIds = [id, ...descendants.map(d => d.id)];
             const placeholders = allIds.map(() => '?').join(',');
 
-            // 삭제될 페이지(하위 포함)의 이미지 섹션은 R2 객체도 함께 정리
+            // 삭제될 페이지(하위 포함)의 이미지·파일 섹션은 R2 객체도 함께 정리
             const { results: imgRows } = await c.env.DB.prepare(
-                `SELECT content FROM site_sections WHERE type = 'image' AND page_id IN (${placeholders})`
+                `SELECT content FROM site_sections WHERE type IN ('image', 'file') AND page_id IN (${placeholders})`
             ).bind(...allIds).all<{ content: string }>();
             for (const row of imgRows as Array<{ content: string }>) {
                 let url: string | undefined;
@@ -624,7 +624,9 @@ export function registerPageRoutes(api: ApiApp) {
 // Step 4: 섹션 CRUD (text / youtube)
 // ─────────────────────────────────────────────────────────────
 
-const ALLOWED_SECTION_TYPES = ['text', 'youtube', 'heading', 'divider', 'link', 'image', 'embed'];
+const ALLOWED_SECTION_TYPES = ['text', 'youtube', 'heading', 'divider', 'link', 'image', 'embed', 'file'];
+// R2 객체를 함께 가진 섹션 타입 (삭제·교체 때 객체 정리)
+const MEDIA_SECTION_TYPES = ['image', 'file'];
 const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 // /media/sites/{id}/{uuid}.ext → R2 key sites/{id}/{uuid}.ext (아니면 null)
@@ -676,7 +678,7 @@ function parseYouTube(input: string): { videoId: string } | null {
 }
 
 // 섹션 content 검증·정규화. 실패 시 Error throw.
-function normalizeSectionContent(type: string, raw: any): any {
+export function normalizeSectionContent(type: string, raw: any, ctx?: { siteId?: number | string }): any {
     if (type === 'text') {
         const text = typeof raw?.text === 'string' ? raw.text : '';
         if (text.length > 20000) throw new Error('텍스트가 너무 깁니다.');
@@ -725,6 +727,17 @@ function normalizeSectionContent(type: string, raw: any): any {
         const caption = (typeof raw?.caption === 'string' ? raw.caption : '').slice(0, 300);
         const width = ['full', 'wide', 'normal'].includes(raw?.width) ? raw.width : 'normal';
         return { url, alt, caption, width };
+    }
+    if (type === 'file') {
+        // 이 사이트에 올린 파일(/media/sites/{siteId}/files/...)만 허용
+        const url = String(raw?.url ?? '').trim();
+        if (!/^\/media\/sites\/\d+\/files\/[A-Za-z0-9-]+$/.test(url)) throw new Error('업로드한 파일만 사용할 수 있습니다.');
+        if (ctx?.siteId !== undefined && !url.startsWith(`/media/sites/${ctx.siteId}/files/`)) throw new Error('업로드한 파일만 사용할 수 있습니다.');
+        const name = sanitizeFileName(typeof raw?.name === 'string' ? raw.name : '') || '파일';
+        const sizeNum = Number(raw?.size);
+        const size = Number.isFinite(sizeNum) && sizeNum > 0 ? Math.floor(sizeNum) : 0;
+        const caption = (typeof raw?.caption === 'string' ? raw.caption : '').slice(0, 300);
+        return { url, name, size, caption };
     }
     throw new Error('지원하지 않는 섹션 타입입니다.');
 }
@@ -782,8 +795,18 @@ export function registerSectionRoutes(api: ApiApp) {
                 return c.json({ success: false, error: '지원하지 않는 섹션 타입입니다.' }, 400);
             }
             let content: any;
-            try { content = normalizeSectionContent(type, body.content ?? body); }
+            try { content = normalizeSectionContent(type, body.content ?? body, { siteId: page.site_id }); }
             catch (e: any) { return c.json({ success: false, error: e.message }, 400); }
+
+            // 파일 블록은 페이지당 1개
+            if (type === 'file') {
+                const existing = await c.env.DB.prepare("SELECT id FROM site_sections WHERE page_id = ? AND type = 'file' LIMIT 1")
+                    .bind(page.id).first();
+                if (existing) {
+                    await deleteMediaByUrl(c, content.url); // 방금 올린 파일이 남지 않게 정리
+                    return c.json({ success: false, error: `한 페이지에 파일은 ${FILE_PER_PAGE}개까지 올릴 수 있습니다. 있는 파일 블록에서 '파일 바꾸기'를 쓰세요.` }, 400);
+                }
+            }
 
             const maxRow = await c.env.DB.prepare("SELECT COALESCE(MAX(sort), -1) AS m FROM site_sections WHERE page_id = ?")
                 .bind(page.id).first<{ m: number }>();
@@ -818,11 +841,11 @@ export function registerSectionRoutes(api: ApiApp) {
 
             const body = await c.req.json();
             let content: any;
-            try { content = normalizeSectionContent(sec.type, body.content ?? body); }
+            try { content = normalizeSectionContent(sec.type, body.content ?? body, { siteId: sec.site_id }); }
             catch (e: any) { return c.json({ success: false, error: e.message }, 400); }
 
-            // 이미지 교체 시 이전 R2 객체 삭제
-            if (sec.type === 'image') {
+            // 이미지·파일 교체 시 이전 R2 객체 삭제
+            if (MEDIA_SECTION_TYPES.includes(sec.type)) {
                 const old = await c.env.DB.prepare("SELECT content FROM site_sections WHERE id = ?").bind(sec.id).first<{ content: string }>();
                 let oldUrl: string | undefined;
                 try { oldUrl = JSON.parse(old?.content || '{}').url; } catch { /* noop */ }
@@ -845,8 +868,8 @@ export function registerSectionRoutes(api: ApiApp) {
         try {
             const sec = await ownedSection(c, c.req.param('id'), user.id) as any;
             if (!sec) return c.json({ success: false, error: '섹션을 찾을 수 없거나 권한이 없습니다.' }, 404);
-            // 이미지 섹션이면 R2 객체도 삭제
-            if (sec.type === 'image') {
+            // 이미지·파일 섹션이면 R2 객체도 삭제
+            if (MEDIA_SECTION_TYPES.includes(sec.type)) {
                 const row = await c.env.DB.prepare("SELECT content FROM site_sections WHERE id = ?").bind(sec.id).first<{ content: string }>();
                 let url: string | undefined;
                 try { url = JSON.parse(row?.content || '{}').url; } catch { /* noop */ }
@@ -899,6 +922,42 @@ const MEDIA_POLICY_BY_LEVEL: Record<number, MediaPolicy> = {
 function mediaPolicyFor(level: number): MediaPolicy {
     return MEDIA_POLICY_BY_LEVEL[level] || MEDIA_POLICY_BY_LEVEL[3];
 }
+// 파일 블록: 파일당 10MB, 페이지당 1개. Lv.3 하루 10개, Lv.4 무제한. (docs/edulink-pages-plan.md §14)
+export const FILE_MAX_BYTES = 10 * 1024 * 1024;
+export const FILE_PER_PAGE = 1;
+const FILE_DAILY_LIMIT_BY_LEVEL: Record<number, number | null> = { 3: 10, 4: null };
+// 확장자 → 저장할 Content-Type. 목록에 없는 확장자는 받지 않는다(html·svg·실행 파일 차단).
+export const FILE_ALLOWED_EXT: Record<string, string> = {
+    pdf: 'application/pdf',
+    hwp: 'application/x-hwp', hwpx: 'application/hwp+zip', show: 'application/octet-stream', cell: 'application/octet-stream',
+    doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation',
+    rtf: 'application/rtf', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8',
+    zip: 'application/zip', '7z': 'application/x-7z-compressed',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', mp4: 'video/mp4',
+};
+export function fileExt(name: string): string {
+    const m = String(name).toLowerCase().match(/\.([a-z0-9]{1,5})$/);
+    return m ? m[1] : '';
+}
+// 화면에 보일 파일 이름: 경로·제어문자·따옴표 제거, 200자 제한
+export function sanitizeFileName(name: string): string {
+    return String(name)
+        .normalize('NFC')
+        .replace(/^.*[\\/]/, '')
+        .replace(/[\u0000-\u001f\u007f"<>|*?:]/g, '')
+        .trim()
+        .slice(0, 200);
+}
+// Content-Disposition: 항상 내려받기. 한글 이름은 RFC 5987 filename*.
+export function attachmentDisposition(name: string): string {
+    const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'file';
+    return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
 // KST(UTC+9) 기준 오늘 날짜 — 사용자 체감상 자정(한국시간) 리셋을 위해 UTC 타임스탬프 대신 사용
 export function todayKstDateKey(): string {
     return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -960,6 +1019,63 @@ export function registerMediaRoutes(api: ApiApp) {
                 success: true,
                 url: `/media/${key}`,
                 remaining: policy.dailyLimit === null ? null : Math.max(0, policy.dailyLimit - (quotaUsed + 1)),
+            });
+        } catch (err: any) {
+            return c.json({ success: false, error: err.message }, 500);
+        }
+    });
+
+    // POST /api/sites/:id/files — 파일 블록용 파일 업로드(변환 없음) → R2 → 프록시 URL 반환
+    api.post('/sites/:id/files', async (c) => {
+        const user = c.get('user');
+        if (user.level < SITE_MIN_LEVEL) return c.json({ success: false, error: '권한이 필요합니다.' }, 403);
+        const siteId = c.req.param('id');
+        try {
+            if (!c.env.MEDIA) return c.json({ success: false, error: '파일 저장소가 설정되지 않았습니다.' }, 500);
+            const site = await ownedSite(c, siteId, user.id);
+            if (!site) return c.json({ success: false, error: '사이트를 찾을 수 없거나 권한이 없습니다.' }, 404);
+
+            const dailyLimit = user.level >= 4 ? null : (FILE_DAILY_LIMIT_BY_LEVEL[user.level] ?? FILE_DAILY_LIMIT_BY_LEVEL[3]);
+            const quotaKey = `file_quota:${user.id}:${todayKstDateKey()}`;
+            let quotaUsed = 0;
+            if (dailyLimit !== null) {
+                quotaUsed = Number((await c.env.URL_CACHE.get(quotaKey)) || '0');
+                if (quotaUsed >= dailyLimit) {
+                    return c.json({ success: false, error: `오늘 올릴 수 있는 파일 수(${dailyLimit}개)를 다 썼습니다. 내일 다시 올려 주세요.` }, 429);
+                }
+            }
+
+            const form = await c.req.formData();
+            const file = form.get('file');
+            if (!file || typeof file === 'string') return c.json({ success: false, error: '파일이 필요합니다.' }, 400);
+            const f = file as File;
+            const name = sanitizeFileName(f.name) || 'file';
+            const ext = fileExt(name);
+            const contentType = FILE_ALLOWED_EXT[ext];
+            if (!contentType) {
+                return c.json({ success: false, error: '올릴 수 없는 파일 형식입니다. 문서(pdf·hwp·hwpx·docx·xlsx·pptx 등)·압축(zip)·그림·소리·영상(mp4) 파일을 올려 주세요.' }, 400);
+            }
+            if (f.size <= 0) return c.json({ success: false, error: '빈 파일은 올릴 수 없습니다.' }, 400);
+            if (f.size > FILE_MAX_BYTES) {
+                return c.json({ success: false, error: `파일 크기는 ${FILE_MAX_BYTES / (1024 * 1024)}MB 이하여야 합니다.` }, 400);
+            }
+
+            const key = `sites/${siteId}/files/${crypto.randomUUID()}`;
+            await c.env.MEDIA.put(key, f, {
+                httpMetadata: { contentType, contentDisposition: attachmentDisposition(name) },
+                customMetadata: { name, userId: String(user.id) },
+            });
+
+            if (dailyLimit !== null) {
+                c.executionCtx.waitUntil(c.env.URL_CACHE.put(quotaKey, String(quotaUsed + 1), { expirationTtl: 60 * 60 * 48 }));
+            }
+
+            return c.json({
+                success: true,
+                url: `/media/${key}`,
+                name,
+                size: f.size,
+                remaining: dailyLimit === null ? null : Math.max(0, dailyLimit - (quotaUsed + 1)),
             });
         } catch (err: any) {
             return c.json({ success: false, error: err.message }, 500);
